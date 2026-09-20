@@ -32,10 +32,12 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithText("Searching for:").assertIsDisplayed()
         composeRule.onNodeWithText("2432").assertIsDisplayed()
         val frameBeforeBackground = waitForCameraFrame()
+        val ocrBeforeBackground = waitForOcrFrame()
 
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         waitForCameraFrame(previousFrameText = frameBeforeBackground)
+        waitForOcrFrame(previousOcrText = ocrBeforeBackground)
 
         composeRule.onNodeWithText("Back").performClick()
         composeRule.onNodeWithText("Parcel Finder").assertIsDisplayed()
@@ -43,6 +45,7 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithText("Start Searching").performClick()
         composeRule.onNodeWithText("Searching for:").assertIsDisplayed()
         waitForCameraFrame()
+        waitForOcrFrame()
         composeRule.onNodeWithTag("camera_preview").assertIsDisplayed()
     }
 
@@ -56,5 +59,18 @@ class ParcelFinderFlowTest {
             currentFrameText.isNotEmpty() && currentFrameText != previousFrameText
         }
         return currentFrameText
+    }
+
+    private fun waitForOcrFrame(previousOcrText: String? = null): String {
+        var currentOcrText = ""
+        composeRule.waitUntil(timeoutMillis = 20_000) {
+            val nodes = composeRule.onAllNodesWithTag("ocr_processed_count").fetchSemanticsNodes()
+            currentOcrText = nodes.firstOrNull()?.config?.let { configuration ->
+                configuration[SemanticsProperties.Text].joinToString(separator = "")
+            }.orEmpty()
+            val processedCount = currentOcrText.substringAfterLast(' ').toLongOrNull() ?: 0L
+            processedCount > 0L && currentOcrText != previousOcrText
+        }
+        return currentOcrText
     }
 }

@@ -53,7 +53,8 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 
 - Phase 1：✅ Android 基础工程、Pickup Code 输入与页面跳转
 - Phase 2：✅ CameraX 基础实现完成
-- Phase 3：⏳ On-device OCR Evaluation
+- Phase 3：⏳ On-device OCR Evaluation（3A 已完成，整体尚未完成）
+- Phase 3A：✅ ML Kit Bundled OCR 基础接入完成
 - Phase 4：⏳ Target Matching
 - Phase 5：⏳ Bounding Box
 - Phase 6：⏳ 性能优化
@@ -81,11 +82,24 @@ Phase 2 已完成以下内容：
 - App Background → Foreground 生命周期恢复
 - Medium Phone API 35 Emulator Virtual Scene 验证
 
-Camera Frame 只在内存中进行轻量分析，每个 `ImageProxy` 都会及时关闭。当前版本不会保存照片、视频或帧数据，没有接入 OCR，也没有申请 INTERNET 权限。
+Camera Frame 只在内存中交给本地 OCR 分析，每个 `ImageProxy` 都会在异步识别完成后及时关闭。当前版本不会保存照片、视频或帧数据，也没有申请 INTERNET 权限。
 
-⚠️ Huawei P40 Pro 真机验证待完成：当前设备尚未通过 ADB 连接。连接后需要重点验证后置摄像头 Preview、权限授权、真实 Frame、Back 重进和前后台恢复。
+⚠️ Huawei P40 Pro 真机 OCR 验证与 Benchmark 待完成：当前设备尚未通过 ADB 连接。连接后需要重点验证后置摄像头 Preview、权限授权、真实 Frame、离线 OCR、处理耗时、Back 重进和前后台恢复。
 
-当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，便于后续增加 Bounding Box 和箭头。
+Phase 3A 已完成以下内容：
+
+- 接入 ML Kit Text Recognition V2 Latin Bundled Model，在设备本地执行 OCR
+- 模型随 APK 打包，不依赖 Google Play Services 动态下载
+- 定义独立 `OcrEngine`、`OcrInput` 和 `OcrResult`，Camera 与 UI 不直接依赖 ML Kit，后续可以替换为 PP-OCR 或自定义 ParcelOCR
+- CameraX Frame 通过异步 OCR 流水线处理；同一时间最多执行一个任务，并继续使用 `STRATEGY_KEEP_ONLY_LATEST` 避免积压
+- OCR 完成后再关闭对应 `ImageProxy`，失败和同步异常路径也会释放资源
+- Camera 页面增加最小调试信息：运行状态、最近识别文字、耗时和已处理帧数
+- 使用运行时生成的小型位图验证 `2432` 与 `8-5-2432`，测试素材不写入仓库
+- Medium Phone API 35 Emulator 已完成基本流水线、Back 重进和前后台恢复验证
+
+Phase 3 仍未整体完成。PP-OCR 对比、识别策略选择和 Huawei P40 Pro 真机 OCR 性能测试仍待后续阶段验证；当前 Emulator 耗时仅用于开发调试，不代表真机性能结论。
+
+当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，便于后续增加 Bounding Box 和箭头。Phase 3A 只输出统一的文字和元素坐标数据，尚未实现目标匹配与画面标注。
 
 ## 项目结构
 
@@ -97,6 +111,9 @@ app/src/
 │   │   ├── camera/
 │   │   │   ├── CameraController.kt
 │   │   │   └── FrameAnalyzer.kt
+│   │   ├── ocr/
+│   │   │   ├── OcrEngine.kt
+│   │   │   └── mlkit/MlKitOcrEngine.kt
 │   │   ├── domain/pickup/PickupCodeRules.kt
 │   │   └── ui/
 │   │       ├── ParcelFinderApp.kt
@@ -109,7 +126,7 @@ app/src/
 └── androidTest/
 ```
 
-UI、Camera 控制、帧分析、页面状态和取件码规则保持适度分离，方便后续加入匹配、Overlay、Tracking 和可替换 OCR Engine，同时避免在项目早期过度设计。
+UI、Camera 控制、帧分析、OCR 接口与实现、页面状态和取件码规则保持适度分离。当前 `MlKitOcrEngine` 只是 `OcrEngine` 的一个实现，方便后续加入 PP-OCR、自定义模型、匹配、Overlay 和 Tracking，同时避免在项目早期过度设计。
 
 ## 构建与测试
 
@@ -181,6 +198,6 @@ docs: 更新中文项目说明
 
 ## 隐私
 
-核心识别功能计划全部在 Android 手机本地运行，不依赖云端 OCR。摄像头画面、快递标签、OCR 结果和取件码原则上不上传服务器。
+当前 OCR 使用随 APK 打包的本地模型，核心识别流程不依赖网络，也没有申请 INTERNET 权限。摄像头画面、快递标签、OCR 结果和取件码不会由当前实现上传服务器。
 
 本仓库必须保持 Private，除非项目所有者未来明确要求改为 Public。

@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,10 +53,13 @@ import com.example.parcelfinder.camera.CameraController
 import com.example.parcelfinder.camera.CameraStatus
 import com.example.parcelfinder.camera.FrameAnalyzer
 import com.example.parcelfinder.camera.FrameMetadata
+import com.example.parcelfinder.ocr.OcrEngine
+import com.example.parcelfinder.ocr.OcrResult
 
 @Composable
 fun CameraScreen(
     pickupCode: String,
+    ocrEngineFactory: () -> OcrEngine,
     permissionRequestAlreadyMade: Boolean,
     onPermissionRequestStarted: () -> Unit,
     onBack: () -> Unit,
@@ -99,6 +103,7 @@ fun CameraScreen(
     if (hasCameraPermission) {
         CameraPreviewContent(
             pickupCode = pickupCode,
+            ocrEngineFactory = ocrEngineFactory,
             onBack = onBack,
             modifier = modifier,
         )
@@ -123,19 +128,36 @@ fun CameraScreen(
 @Composable
 private fun CameraPreviewContent(
     pickupCode: String,
+    ocrEngineFactory: () -> OcrEngine,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = context.findActivity() as LifecycleOwner
     val cameraController = remember { CameraController(context) }
+    val ocrEngine = remember { ocrEngineFactory() }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraStatus by remember { mutableStateOf<CameraStatus>(CameraStatus.Initializing) }
     var latestFrame by remember { mutableStateOf<FrameMetadata?>(null) }
+    var latestOcrText by remember { mutableStateOf<String?>(null) }
+    var latestOcrProcessingTimeMs by remember { mutableStateOf<Long?>(null) }
+    var ocrProcessedCount by remember { mutableLongStateOf(0L) }
+    var ocrErrorMessage by remember { mutableStateOf<String?>(null) }
     val frameAnalyzer = remember {
-        FrameAnalyzer(ContextCompat.getMainExecutor(context)) { metadata ->
-            latestFrame = metadata
-        }
+        FrameAnalyzer(
+            ocrEngine = ocrEngine,
+            resultExecutor = ContextCompat.getMainExecutor(context),
+            onFrameObserved = { metadata -> latestFrame = metadata },
+            onOcrResult = { result ->
+                ocrProcessedCount += 1
+                latestOcrProcessingTimeMs = result.processingTimeMs
+                result.toDebugText()?.let { latestOcrText = it }
+                ocrErrorMessage = null
+            },
+            onOcrError = { exception ->
+                ocrErrorMessage = exception.message ?: "Unknown OCR error"
+            },
+        )
     }
 
     DisposableEffect(previewView, lifecycleOwner) {
@@ -164,8 +186,11 @@ private fun CameraPreviewContent(
         }
     }
 
-    DisposableEffect(cameraController) {
-        onDispose { cameraController.close() }
+    DisposableEffect(cameraController, ocrEngine) {
+        onDispose {
+            cameraController.close()
+            ocrEngine.close()
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -206,6 +231,10 @@ private fun CameraPreviewContent(
         CameraStatusOverlay(
             cameraStatus = cameraStatus,
             frameMetadata = latestFrame,
+            latestOcrText = latestOcrText,
+            latestOcrProcessingTimeMs = latestOcrProcessingTimeMs,
+            ocrProcessedCount = ocrProcessedCount,
+            ocrErrorMessage = ocrErrorMessage,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -250,6 +279,10 @@ private fun CameraTopOverlay(
 private fun CameraStatusOverlay(
     cameraStatus: CameraStatus,
     frameMetadata: FrameMetadata?,
+    latestOcrText: String?,
+    latestOcrProcessingTimeMs: Long?,
+    ocrProcessedCount: Long,
+    ocrErrorMessage: String?,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -290,9 +323,67 @@ private fun CameraStatusOverlay(
                     modifier = Modifier.testTag("frame_metadata"),
                 )
             }
+            Text(
+                text = if (ocrErrorMessage == null) {
+                    stringResource(R.string.ocr_status_running)
+                } else {
+                    stringResource(R.string.ocr_status_error)
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = if (ocrErrorMessage == null) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+                modifier = Modifier.testTag("ocr_status"),
+            )
+            Text(
+                text = stringResource(
+                    R.string.ocr_latest_text,
+                    latestOcrText ?: stringResource(R.string.ocr_no_text_yet),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                modifier = Modifier.testTag("ocr_latest_text"),
+            )
+            if (latestOcrProcessingTimeMs != null) {
+                Text(
+                    text = stringResource(
+                        R.string.ocr_processing_time,
+                        latestOcrProcessingTimeMs,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("ocr_processing_time"),
+                )
+            }
+            Text(
+                text = stringResource(R.string.ocr_processed_count, ocrProcessedCount),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("ocr_processed_count"),
+            )
+            if (ocrErrorMessage != null) {
+                Text(
+                    text = ocrErrorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                )
+            }
         }
     }
 }
+
+private fun OcrResult.toDebugText(): String? = text
+    .lineSequence()
+    .map(String::trim)
+    .filter(String::isNotEmpty)
+    .take(MAX_DEBUG_TEXT_LINES)
+    .joinToString(separator = " ")
+    .take(MAX_DEBUG_TEXT_LENGTH)
+    .ifEmpty { null }
+
+private const val MAX_DEBUG_TEXT_LINES = 3
+private const val MAX_DEBUG_TEXT_LENGTH = 120
 
 @Composable
 private fun CameraPermissionContent(

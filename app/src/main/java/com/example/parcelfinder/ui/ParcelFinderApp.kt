@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.example.parcelfinder.domain.pickup.PickupCodeRules
+import com.example.parcelfinder.ocr.mlkit.MlKitOcrEngine
 import com.example.parcelfinder.ui.camera.CameraScreen
 import com.example.parcelfinder.ui.home.HomeScreen
 
@@ -35,6 +36,7 @@ fun ParcelFinderApp() {
 
         ParcelFinderDestination.SEARCH -> CameraScreen(
             pickupCode = pickupCode,
+            ocrEngineFactory = { MlKitOcrEngine() },
             permissionRequestAlreadyMade = cameraPermissionRequested,
             onPermissionRequestStarted = { cameraPermissionRequested = true },
             onBack = { destination = ParcelFinderDestination.HOME },

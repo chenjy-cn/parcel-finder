@@ -19,4 +19,10 @@
     <string name="camera_permission_settings_explanation">摄像头权限已被拒绝或系统不再显示授权窗口。请进入系统设置，为 Parcel Finder 开启摄像头权限。</string>
     <string name="allow_camera">Allow Camera</string>
     <string name="open_settings">Open Settings</string>
+    <string name="ocr_status_running">OCR: Running</string>
+    <string name="ocr_status_error">OCR: Error</string>
+    <string name="ocr_latest_text">Latest recognition: %1$s</string>
+    <string name="ocr_no_text_yet">No text detected yet</string>
+    <string name="ocr_processing_time">OCR time: %1$d ms</string>
+    <string name="ocr_processed_count">OCR frames processed: %1$d</string>
 </resources>
