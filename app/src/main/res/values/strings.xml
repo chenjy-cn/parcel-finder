@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Parcel Finder</string>
+    <string name="home_description">输入取件码，然后开始寻找包裹</string>
+    <string name="pickup_code_label">Pickup code</string>
+    <string name="pickup_code_placeholder">2432</string>
+    <string name="pickup_code_empty_error">请输入取件码</string>
+    <string name="pickup_code_characters_error">仅支持数字和连字符 (-)</string>
+    <string name="start_searching">Start Searching</string>
+    <string name="searching_for">Searching for:</string>
+    <string name="back">Back</string>
+</resources>

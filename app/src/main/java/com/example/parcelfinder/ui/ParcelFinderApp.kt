@@ -1,0 +1,40 @@
+package com.example.parcelfinder.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.example.parcelfinder.domain.pickup.PickupCodeRules
+import com.example.parcelfinder.ui.home.HomeScreen
+import com.example.parcelfinder.ui.search.SearchScreen
+
+private enum class ParcelFinderDestination {
+    HOME,
+    SEARCH,
+}
+
+@Composable
+fun ParcelFinderApp() {
+    var destination by rememberSaveable { mutableStateOf(ParcelFinderDestination.HOME) }
+    var pickupCode by rememberSaveable { mutableStateOf("") }
+
+    when (destination) {
+        ParcelFinderDestination.HOME -> HomeScreen(
+            pickupCode = pickupCode,
+            onPickupCodeChange = { pickupCode = it },
+            onStartSearching = {
+                val validation = PickupCodeRules.validate(pickupCode)
+                if (validation.isValid) {
+                    pickupCode = validation.normalizedCode
+                    destination = ParcelFinderDestination.SEARCH
+                }
+            },
+        )
+
+        ParcelFinderDestination.SEARCH -> SearchScreen(
+            pickupCode = pickupCode,
+            onBack = { destination = ParcelFinderDestination.HOME },
+        )
+    }
+}

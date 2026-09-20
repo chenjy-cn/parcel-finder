@@ -1,0 +1,28 @@
+# Gradle 构建缓存和输出
+.gradle/
+.kotlin/
+build/
+**/build/
+
+# Android SDK 本机路径
+local.properties
+
+# Android Studio / IntelliJ IDEA 临时文件
+.idea/
+*.iml
+
+# macOS 系统文件
+.DS_Store
+
+# Native 构建输出
+.cxx/
+.externalNativeBuild/
+
+# 签名文件和敏感配置
+*.jks
+*.keystore
+keystore.properties
+
+# Codex 工作和交付目录，不属于 Android 工程
+/work/
+/outputs/
