@@ -6,8 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.example.parcelfinder.domain.pickup.PickupCodeRules
+import com.example.parcelfinder.ui.camera.CameraScreen
 import com.example.parcelfinder.ui.home.HomeScreen
-import com.example.parcelfinder.ui.search.SearchScreen
 
 private enum class ParcelFinderDestination {
     HOME,
@@ -18,6 +18,7 @@ private enum class ParcelFinderDestination {
 fun ParcelFinderApp() {
     var destination by rememberSaveable { mutableStateOf(ParcelFinderDestination.HOME) }
     var pickupCode by rememberSaveable { mutableStateOf("") }
+    var cameraPermissionRequested by rememberSaveable { mutableStateOf(false) }
 
     when (destination) {
         ParcelFinderDestination.HOME -> HomeScreen(
@@ -32,8 +33,10 @@ fun ParcelFinderApp() {
             },
         )
 
-        ParcelFinderDestination.SEARCH -> SearchScreen(
+        ParcelFinderDestination.SEARCH -> CameraScreen(
             pickupCode = pickupCode,
+            permissionRequestAlreadyMade = cameraPermissionRequested,
+            onPermissionRequestStarted = { cameraPermissionRequested = true },
             onBack = { destination = ParcelFinderDestination.HOME },
         )
     }

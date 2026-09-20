@@ -9,4 +9,14 @@
     <string name="start_searching">Start Searching</string>
     <string name="searching_for">Searching for:</string>
     <string name="back">Back</string>
+    <string name="searching_for_code">Searching for: %1$s</string>
+    <string name="camera_status_initializing">Camera status: Initializing</string>
+    <string name="camera_status_ready">Camera status: Ready</string>
+    <string name="camera_status_streaming">Camera status: Streaming</string>
+    <string name="camera_status_error">Camera status: Error</string>
+    <string name="camera_frame_metadata">Frame: %1$d × %2$d · rotation %3$d° · sample %4$d</string>
+    <string name="camera_permission_explanation">Parcel Finder 需要摄像头权限来显示实时包裹扫描画面。画面仅在设备内存中处理，不会保存或上传。</string>
+    <string name="camera_permission_settings_explanation">摄像头权限已被拒绝或系统不再显示授权窗口。请进入系统设置，为 Parcel Finder 开启摄像头权限。</string>
+    <string name="allow_camera">Allow Camera</string>
+    <string name="open_settings">Open Settings</string>
 </resources>

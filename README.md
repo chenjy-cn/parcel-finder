@@ -52,8 +52,8 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 ## 当前项目进度
 
 - Phase 1：✅ Android 基础工程、Pickup Code 输入与页面跳转
-- Phase 2：⏳ CameraX 实时摄像头预览
-- Phase 3：⏳ On-device OCR
+- Phase 2：✅ CameraX 基础实现完成
+- Phase 3：⏳ On-device OCR Evaluation
 - Phase 4：⏳ Target Matching
 - Phase 5：⏳ Bounding Box
 - Phase 6：⏳ 性能优化
@@ -71,7 +71,21 @@ Phase 1 已完成以下内容：
 - Android Emulator UI Test
 - Android Lint
 
-当前版本没有接入 CameraX、Camera 权限、OCR 或网络功能。
+Phase 2 已完成以下内容：
+
+- 后置摄像头实时 Preview
+- Camera 运行时权限、拒绝说明和系统设置入口
+- `ImageAnalysis` 实时获取 Camera Frame
+- `STRATEGY_KEEP_ONLY_LATEST` 帧背压策略
+- Back 后重新进入 Camera
+- App Background → Foreground 生命周期恢复
+- Medium Phone API 35 Emulator Virtual Scene 验证
+
+Camera Frame 只在内存中进行轻量分析，每个 `ImageProxy` 都会及时关闭。当前版本不会保存照片、视频或帧数据，没有接入 OCR，也没有申请 INTERNET 权限。
+
+⚠️ Huawei P40 Pro 真机验证待完成：当前设备尚未通过 ADB 连接。连接后需要重点验证后置摄像头 Preview、权限授权、真实 Frame、Back 重进和前后台恢复。
+
+当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，便于后续增加 Bounding Box 和箭头。
 
 ## 项目结构
 
@@ -80,11 +94,14 @@ app/src/
 ├── main/
 │   ├── java/com/example/parcelfinder/
 │   │   ├── MainActivity.kt
+│   │   ├── camera/
+│   │   │   ├── CameraController.kt
+│   │   │   └── FrameAnalyzer.kt
 │   │   ├── domain/pickup/PickupCodeRules.kt
 │   │   └── ui/
 │   │       ├── ParcelFinderApp.kt
+│   │       ├── camera/CameraScreen.kt
 │   │       ├── home/HomeScreen.kt
-│   │       ├── search/SearchScreen.kt
 │   │       └── theme/Theme.kt
 │   ├── AndroidManifest.xml
 │   └── res/
@@ -92,7 +109,7 @@ app/src/
 └── androidTest/
 ```
 
-UI、页面状态和取件码规则保持适度分离，方便后续加入 CameraX、匹配、Overlay、Tracking 和可替换 OCR Engine，同时避免在项目早期过度设计。
+UI、Camera 控制、帧分析、页面状态和取件码规则保持适度分离，方便后续加入匹配、Overlay、Tracking 和可替换 OCR Engine，同时避免在项目早期过度设计。
 
 ## 构建与测试
 
