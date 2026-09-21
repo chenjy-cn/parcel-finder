@@ -49,6 +49,22 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithTag("camera_preview").assertIsDisplayed()
     }
 
+    @Test
+    fun searchSessionSurvivesActivityRecreation() {
+        composeRule.onNodeWithTag("pickup_code_input").performTextInput("2432")
+        composeRule.onNodeWithText("Start Searching").performClick()
+        waitForCameraFrame()
+        waitForOcrFrame()
+
+        composeRule.activityRule.scenario.recreate()
+
+        composeRule.onNodeWithText("Searching for:").assertIsDisplayed()
+        composeRule.onNodeWithText("2432").assertIsDisplayed()
+        waitForCameraFrame()
+        waitForOcrFrame()
+        composeRule.onNodeWithTag("camera_preview").assertIsDisplayed()
+    }
+
     private fun waitForCameraFrame(previousFrameText: String? = null): String {
         var currentFrameText = ""
         composeRule.waitUntil(timeoutMillis = 15_000) {

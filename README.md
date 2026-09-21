@@ -55,7 +55,7 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 2：✅ CameraX 基础实现完成（含 Huawei P40 Pro 真机验证）
 - Phase 3：⏳ On-device OCR Evaluation（3A 已完成，整体尚未完成）
 - Phase 3A：✅ ML Kit Bundled OCR 基础接入及 Huawei P40 Pro 真机验证完成
-- Phase 4：⏳ Target Matching
+- Phase 4：✅ Target Matching 基础实现完成
 - Phase 5：⏳ Bounding Box
 - Phase 6：⏳ 性能优化
 - Phase 7：⏳ Tracking 和稳定性优化
@@ -104,9 +104,21 @@ Phase 3A 已完成以下内容：
 - Medium Phone API 35 Emulator 已完成基本流水线、Back 重进和前后台恢复验证
 - Huawei P40 Pro 已完成真实 Camera、Bundled OCR、生命周期和飞行模式离线验证
 
+Phase 4 已完成以下内容：
+
+- 实现实时取件码目标匹配，并在 Camera 页面显示寻找状态、命中状态和匹配耗时
+- 支持 `2432` ↔ `2432` 精确匹配
+- 支持从 `8-5-2432` 中匹配目标 `2432`
+- 使用数字边界感知匹配，`12432` 不会误匹配目标 `2432`
+- 相近但不同的号码 `2431` 不会误匹配目标 `2432`
+- 使用 `ViewModel` + `SavedStateHandle` 保存 Search Session；从桌面或其他 App 返回时可恢复 Search 页面和目标号码
+- APP 内 Back 会明确结束当前 Search Session 并返回首页
+- Huawei P40 Pro 真机已验证 Camera、OCR、Matcher 和 Search Session restoration 正常
+- 当前尚未实现 Bounding Box；将在后续 Phase 单独处理
+
 Phase 3 仍未整体完成。PP-OCR 对比、识别策略选择，以及不同 OCR 间隔下的正式性能 Benchmark 仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
-当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，便于后续增加 Bounding Box 和箭头。Phase 3A 只输出统一的文字和元素坐标数据，尚未实现目标匹配与画面标注。
+当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，便于后续增加 Bounding Box 和箭头。当前已实现基础目标匹配，但尚未实现画面 Bounding Box 标注。
 
 ## 项目结构
 
@@ -121,9 +133,12 @@ app/src/
 │   │   ├── ocr/
 │   │   │   ├── OcrEngine.kt
 │   │   │   └── mlkit/MlKitOcrEngine.kt
-│   │   ├── domain/pickup/PickupCodeRules.kt
+│   │   ├── domain/pickup/
+│   │   │   ├── PickupCodeMatcher.kt
+│   │   │   └── PickupCodeRules.kt
 │   │   └── ui/
 │   │       ├── ParcelFinderApp.kt
+│   │       ├── ParcelFinderViewModel.kt
 │   │       ├── camera/CameraScreen.kt
 │   │       ├── home/HomeScreen.kt
 │   │       └── theme/Theme.kt

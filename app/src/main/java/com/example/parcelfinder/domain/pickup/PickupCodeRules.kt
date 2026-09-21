@@ -15,9 +15,14 @@ enum class PickupCodeError {
 
 object PickupCodeRules {
     private val supportedPattern = Regex("[0-9-]+")
+    private val whitespaceAroundHyphen = Regex("\\s*-\\s*")
+    private val repeatedWhitespace = Regex("\\s+")
 
-    /** 当前只做必要的标准化，让后续匹配规则可以独立演进。 */
-    fun normalize(rawCode: String): String = rawCode.trim()
+    /** 保留字符语义，只统一空白与普通横杠格式，避免数字粘连造成误匹配。 */
+    fun normalize(rawCode: String): String = rawCode
+        .trim()
+        .replace(whitespaceAroundHyphen, "-")
+        .replace(repeatedWhitespace, " ")
 
     fun validate(rawCode: String): PickupCodeValidation {
         val normalizedCode = normalize(rawCode)

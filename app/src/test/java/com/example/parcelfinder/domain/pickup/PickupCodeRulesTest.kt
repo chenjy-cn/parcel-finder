@@ -22,6 +22,14 @@ class PickupCodeRulesTest {
     }
 
     @Test
+    fun `normalizes whitespace around hyphens`() {
+        val result = PickupCodeRules.validate("  8 -  5 - 2432  ")
+
+        assertEquals("8-5-2432", result.normalizedCode)
+        assertNull(result.error)
+    }
+
+    @Test
     fun `rejects an empty code`() {
         val result = PickupCodeRules.validate("   ")
 

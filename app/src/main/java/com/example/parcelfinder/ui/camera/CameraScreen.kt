@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +54,8 @@ import com.example.parcelfinder.camera.CameraController
 import com.example.parcelfinder.camera.CameraStatus
 import com.example.parcelfinder.camera.FrameAnalyzer
 import com.example.parcelfinder.camera.FrameMetadata
+import com.example.parcelfinder.domain.pickup.PickupCodeMatchResult
+import com.example.parcelfinder.domain.pickup.PickupCodeMatcher
 import com.example.parcelfinder.ocr.OcrEngine
 import com.example.parcelfinder.ocr.OcrResult
 
@@ -136,6 +139,7 @@ private fun CameraPreviewContent(
     val lifecycleOwner = context.findActivity() as LifecycleOwner
     val cameraController = remember { CameraController(context) }
     val ocrEngine = remember { ocrEngineFactory() }
+    val pickupCodeMatcher = remember { PickupCodeMatcher() }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraStatus by remember { mutableStateOf<CameraStatus>(CameraStatus.Initializing) }
     var latestFrame by remember { mutableStateOf<FrameMetadata?>(null) }
@@ -143,6 +147,10 @@ private fun CameraPreviewContent(
     var latestOcrProcessingTimeMs by remember { mutableStateOf<Long?>(null) }
     var ocrProcessedCount by remember { mutableLongStateOf(0L) }
     var ocrErrorMessage by remember { mutableStateOf<String?>(null) }
+    var displayedMatchResult by remember { mutableStateOf<PickupCodeMatchResult?>(null) }
+    var matchedOcrText by remember { mutableStateOf<String?>(null) }
+    var latestMatchingTimeNanos by remember { mutableStateOf<Long?>(null) }
+    var matchHoldUntilMillis by remember { mutableLongStateOf(0L) }
     val frameAnalyzer = remember {
         FrameAnalyzer(
             ocrEngine = ocrEngine,
@@ -151,7 +159,19 @@ private fun CameraPreviewContent(
             onOcrResult = { result ->
                 ocrProcessedCount += 1
                 latestOcrProcessingTimeMs = result.processingTimeMs
-                result.toDebugText()?.let { latestOcrText = it }
+                val debugText = result.toDebugText()
+                debugText?.let { latestOcrText = it }
+                val matchResult = pickupCodeMatcher.match(pickupCode, result)
+                latestMatchingTimeNanos = matchResult.matchingProcessingTimeNanos
+                val now = SystemClock.elapsedRealtime()
+                if (matchResult.isMatch) {
+                    displayedMatchResult = matchResult
+                    matchedOcrText = debugText ?: matchResult.matchedText
+                    matchHoldUntilMillis = now + FOUND_HOLD_DURATION_MILLIS
+                } else if (now >= matchHoldUntilMillis) {
+                    displayedMatchResult = null
+                    matchedOcrText = null
+                }
                 ocrErrorMessage = null
             },
             onOcrError = { exception ->
@@ -235,6 +255,10 @@ private fun CameraPreviewContent(
             latestOcrProcessingTimeMs = latestOcrProcessingTimeMs,
             ocrProcessedCount = ocrProcessedCount,
             ocrErrorMessage = ocrErrorMessage,
+            pickupCode = pickupCode,
+            displayedMatchResult = displayedMatchResult,
+            matchedOcrText = matchedOcrText,
+            latestMatchingTimeNanos = latestMatchingTimeNanos,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -283,6 +307,10 @@ private fun CameraStatusOverlay(
     latestOcrProcessingTimeMs: Long?,
     ocrProcessedCount: Long,
     ocrErrorMessage: String?,
+    pickupCode: String,
+    displayedMatchResult: PickupCodeMatchResult?,
+    matchedOcrText: String?,
+    latestMatchingTimeNanos: Long?,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -321,6 +349,38 @@ private fun CameraStatusOverlay(
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("frame_metadata"),
+                )
+            }
+            Text(
+                text = if (displayedMatchResult != null) {
+                    stringResource(R.string.target_found, pickupCode)
+                } else {
+                    stringResource(R.string.target_searching, pickupCode)
+                },
+                style = MaterialTheme.typography.titleMedium,
+                color = if (displayedMatchResult != null) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.testTag("target_match_status"),
+            )
+            if (displayedMatchResult != null && matchedOcrText != null) {
+                Text(
+                    text = stringResource(R.string.target_recognized_content, matchedOcrText),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    modifier = Modifier.testTag("target_matched_text"),
+                )
+            }
+            if (latestMatchingTimeNanos != null) {
+                Text(
+                    text = stringResource(
+                        R.string.target_matching_time,
+                        latestMatchingTimeNanos.toRoundedUpMicroseconds(),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("target_matching_time"),
                 )
             }
             Text(
@@ -384,6 +444,12 @@ private fun OcrResult.toDebugText(): String? = text
 
 private const val MAX_DEBUG_TEXT_LINES = 3
 private const val MAX_DEBUG_TEXT_LENGTH = 120
+private const val FOUND_HOLD_DURATION_MILLIS = 800L
+
+private fun Long.toRoundedUpMicroseconds(): Long = (this + NANOSECONDS_PER_MICROSECOND - 1L) /
+    NANOSECONDS_PER_MICROSECOND
+
+private const val NANOSECONDS_PER_MICROSECOND = 1_000L
 
 @Composable
 private fun CameraPermissionContent(
