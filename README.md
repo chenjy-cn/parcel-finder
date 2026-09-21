@@ -52,9 +52,9 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 ## 当前项目进度
 
 - Phase 1：✅ Android 基础工程、Pickup Code 输入与页面跳转
-- Phase 2：✅ CameraX 基础实现完成
+- Phase 2：✅ CameraX 基础实现完成（含 Huawei P40 Pro 真机验证）
 - Phase 3：⏳ On-device OCR Evaluation（3A 已完成，整体尚未完成）
-- Phase 3A：✅ ML Kit Bundled OCR 基础接入完成
+- Phase 3A：✅ ML Kit Bundled OCR 基础接入及 Huawei P40 Pro 真机验证完成
 - Phase 4：⏳ Target Matching
 - Phase 5：⏳ Bounding Box
 - Phase 6：⏳ 性能优化
@@ -84,7 +84,13 @@ Phase 2 已完成以下内容：
 
 Camera Frame 只在内存中交给本地 OCR 分析，每个 `ImageProxy` 都会在异步识别完成后及时关闭。当前版本不会保存照片、视频或帧数据，也没有申请 INTERNET 权限。
 
-⚠️ Huawei P40 Pro 真机 OCR 验证与 Benchmark 待完成：当前设备尚未通过 ADB 连接。连接后需要重点验证后置摄像头 Preview、权限授权、真实 Frame、离线 OCR、处理耗时、Back 重进和前后台恢复。
+✅ Huawei P40 Pro CameraX 真机验证完成：ELS-AN00（Android 12 / API 31，arm64-v8a）后置摄像头 Preview 和 `ImageAnalysis` 正常，真实 Frame 为 `640 × 480`、rotation `90°`。
+
+✅ Huawei P40 Pro ML Kit Bundled OCR 真机验证完成：真实 Camera 可以完整识别 `2432` 和 `8-5-2432`，没有发现 Google Play Services 动态模型下载或 Huawei 特有兼容问题。Back 后重新进入、Background → Foreground 均能恢复 Camera 和 OCR。
+
+✅ Camera + OCR 核心 Pipeline 可离线运行：在系统飞行模式开启状态下，Camera Preview、`ImageAnalysis` 和 Bundled OCR 仍然正常，真实 Camera 再次识别出 `2432`。
+
+真机连续非空 OCR 开发样本为 `54、32、40、48、48、43、29、62、64、48 ms`，中位数约 `48 ms`，平均值约 `46.8 ms`，范围 `29～64 ms`；首次安装启动时观察到 `25 ms`。这些数据只是当前 P40 Pro 上的 OCR processing time，不是 Target-to-highlight 延迟，也不代表最终 1 秒性能目标已经验证完成。
 
 Phase 3A 已完成以下内容：
 
@@ -96,8 +102,9 @@ Phase 3A 已完成以下内容：
 - Camera 页面增加最小调试信息：运行状态、最近识别文字、耗时和已处理帧数
 - 使用运行时生成的小型位图验证 `2432` 与 `8-5-2432`，测试素材不写入仓库
 - Medium Phone API 35 Emulator 已完成基本流水线、Back 重进和前后台恢复验证
+- Huawei P40 Pro 已完成真实 Camera、Bundled OCR、生命周期和飞行模式离线验证
 
-Phase 3 仍未整体完成。PP-OCR 对比、识别策略选择和 Huawei P40 Pro 真机 OCR 性能测试仍待后续阶段验证；当前 Emulator 耗时仅用于开发调试，不代表真机性能结论。
+Phase 3 仍未整体完成。PP-OCR 对比、识别策略选择，以及不同 OCR 间隔下的正式性能 Benchmark 仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
 当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，便于后续增加 Bounding Box 和箭头。Phase 3A 只输出统一的文字和元素坐标数据，尚未实现目标匹配与画面标注。
 
