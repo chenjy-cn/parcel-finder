@@ -12,6 +12,8 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.camera.view.TransformExperimental
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -58,8 +61,10 @@ import com.example.parcelfinder.domain.pickup.PickupCodeMatchResult
 import com.example.parcelfinder.domain.pickup.PickupCodeMatcher
 import com.example.parcelfinder.ocr.OcrEngine
 import com.example.parcelfinder.ocr.OcrResult
+import kotlinx.coroutines.delay
 
 @Composable
+@OptIn(markerClass = [TransformExperimental::class])
 fun CameraScreen(
     pickupCode: String,
     ocrEngineFactory: () -> OcrEngine,
@@ -129,6 +134,7 @@ fun CameraScreen(
 }
 
 @Composable
+@OptIn(markerClass = [TransformExperimental::class])
 private fun CameraPreviewContent(
     pickupCode: String,
     ocrEngineFactory: () -> OcrEngine,
@@ -140,6 +146,7 @@ private fun CameraPreviewContent(
     val cameraController = remember { CameraController(context) }
     val ocrEngine = remember { ocrEngineFactory() }
     val pickupCodeMatcher = remember { PickupCodeMatcher() }
+    val boundingBoxCoordinateMapper = remember { BoundingBoxCoordinateMapper() }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraStatus by remember { mutableStateOf<CameraStatus>(CameraStatus.Initializing) }
     var latestFrame by remember { mutableStateOf<FrameMetadata?>(null) }
@@ -151,12 +158,15 @@ private fun CameraPreviewContent(
     var matchedOcrText by remember { mutableStateOf<String?>(null) }
     var latestMatchingTimeNanos by remember { mutableStateOf<Long?>(null) }
     var matchHoldUntilMillis by remember { mutableLongStateOf(0L) }
+    var displayedBoundingBox by remember { mutableStateOf<PreviewBoundingBox?>(null) }
+    var boxHoldUntilMillis by remember { mutableLongStateOf(0L) }
     val frameAnalyzer = remember {
         FrameAnalyzer(
             ocrEngine = ocrEngine,
             resultExecutor = ContextCompat.getMainExecutor(context),
             onFrameObserved = { metadata -> latestFrame = metadata },
-            onOcrResult = { result ->
+            onOcrResult = { frameResult ->
+                val result = frameResult.ocrResult
                 ocrProcessedCount += 1
                 latestOcrProcessingTimeMs = result.processingTimeMs
                 val debugText = result.toDebugText()
@@ -166,11 +176,31 @@ private fun CameraPreviewContent(
                 val now = SystemClock.elapsedRealtime()
                 if (matchResult.isMatch) {
                     displayedMatchResult = matchResult
-                    matchedOcrText = debugText ?: matchResult.matchedText
+                    // 这里必须显示 Matcher 真正选中的 OCR Element，不能用整段摘要冒充匹配来源。
+                    matchedOcrText = matchResult.matchedText
                     matchHoldUntilMillis = now + FOUND_HOLD_DURATION_MILLIS
+                    val view = previewView
+                    val sourceBoundingBox = matchResult.boundingBox
+                    val targetTransform = view?.outputTransform
+                    if (view != null && sourceBoundingBox != null && targetTransform != null) {
+                        val mappingResult = boundingBoxCoordinateMapper.mapRectToPreview(
+                            sourceBoundingBox = sourceBoundingBox,
+                            sourceTransform = frameResult.sourceTransform,
+                            previewTransform = targetTransform,
+                            previewWidth = view.width,
+                            previewHeight = view.height,
+                        )
+                        mappingResult.boundingBox?.let { box ->
+                            displayedBoundingBox = box
+                            boxHoldUntilMillis = now + BOX_HOLD_DURATION_MILLIS
+                        }
+                    }
                 } else if (now >= matchHoldUntilMillis) {
                     displayedMatchResult = null
                     matchedOcrText = null
+                }
+                if (!matchResult.isMatch && now >= boxHoldUntilMillis) {
+                    displayedBoundingBox = null
                 }
                 ocrErrorMessage = null
             },
@@ -178,6 +208,15 @@ private fun CameraPreviewContent(
                 ocrErrorMessage = exception.message ?: "Unknown OCR error"
             },
         )
+    }
+
+    LaunchedEffect(boxHoldUntilMillis) {
+        if (boxHoldUntilMillis <= 0L) return@LaunchedEffect
+        val remainingMillis = boxHoldUntilMillis - SystemClock.elapsedRealtime()
+        if (remainingMillis > 0L) delay(remainingMillis)
+        if (SystemClock.elapsedRealtime() >= boxHoldUntilMillis) {
+            displayedBoundingBox = null
+        }
     }
 
     DisposableEffect(previewView, lifecycleOwner) {
@@ -191,12 +230,14 @@ private fun CameraPreviewContent(
                 }
             }
             view.previewStreamState.observe(lifecycleOwner, streamObserver)
-            cameraController.bind(
-                lifecycleOwner = lifecycleOwner,
-                previewView = view,
-                analyzer = frameAnalyzer,
-                onStatusChanged = { cameraStatus = it },
-            )
+            view.doOnLayout {
+                cameraController.bind(
+                    lifecycleOwner = lifecycleOwner,
+                    previewView = view,
+                    analyzer = frameAnalyzer,
+                    onStatusChanged = { cameraStatus = it },
+                )
+            }
             onDispose {
                 view.previewStreamState.removeObserver(streamObserver)
                 cameraController.unbind()
@@ -243,6 +284,9 @@ private fun CameraPreviewContent(
                 .testTag("camera_preview"),
         )
 
+        displayedBoundingBox?.let { boundingBox ->
+            BoundingBoxOverlay(boundingBox = boundingBox)
+        }
         CameraTopOverlay(
             pickupCode = pickupCode,
             onBack = onBack,
@@ -445,6 +489,7 @@ private fun OcrResult.toDebugText(): String? = text
 private const val MAX_DEBUG_TEXT_LINES = 3
 private const val MAX_DEBUG_TEXT_LENGTH = 120
 private const val FOUND_HOLD_DURATION_MILLIS = 800L
+private const val BOX_HOLD_DURATION_MILLIS = 400L
 
 private fun Long.toRoundedUpMicroseconds(): Long = (this + NANOSECONDS_PER_MICROSECOND - 1L) /
     NANOSECONDS_PER_MICROSECOND

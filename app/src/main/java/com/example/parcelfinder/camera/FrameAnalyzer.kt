@@ -2,9 +2,13 @@ package com.example.parcelfinder.camera
 
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import androidx.camera.view.transform.ImageProxyTransformFactory
+import androidx.camera.view.transform.OutputTransform
+import androidx.camera.view.TransformExperimental
 import com.example.parcelfinder.ocr.OcrEngine
 import com.example.parcelfinder.ocr.OcrInput
 import com.example.parcelfinder.ocr.OcrResult
@@ -19,11 +23,18 @@ data class FrameMetadata(
     val sequence: Long,
 )
 
+@OptIn(markerClass = [TransformExperimental::class])
+data class OcrFrameResult(
+    val ocrResult: OcrResult,
+    val sourceTransform: OutputTransform,
+)
+
+@OptIn(markerClass = [TransformExperimental::class])
 class FrameAnalyzer(
     private val ocrEngine: OcrEngine,
     private val resultExecutor: Executor,
     private val onFrameObserved: (FrameMetadata) -> Unit,
-    private val onOcrResult: (OcrResult) -> Unit,
+    private val onOcrResult: (OcrFrameResult) -> Unit,
     private val onOcrError: (Throwable) -> Unit,
 ) : ImageAnalysis.Analyzer {
     private val frameSequence = AtomicLong(0)
@@ -31,14 +42,20 @@ class FrameAnalyzer(
     private var lastFrameReportTimeMillis = 0L
     private var lastOcrStartedTimeMillis = 0L
     private var lastOcrLogTimeMillis = 0L
-
+    private val imageProxyTransformFactory = ImageProxyTransformFactory().apply {
+        // ML Kit 处理完整 MediaImage，返回框不是以 ImageProxy cropRect 左上角为原点。
+        // false 让 source transform 与 ML Kit 的完整图像坐标原点保持一致。
+        isUsingCropRect = false
+        // ML Kit 接收 rotationDegrees 后返回已旋转图像坐标，source transform 必须包含相同旋转。
+        isUsingRotationDegrees = true
+    }
     @ExperimentalGetImage
     override fun analyze(image: ImageProxy) {
         val sequence = frameSequence.incrementAndGet()
-        val now = SystemClock.elapsedRealtime()
-        reportFrameMetadataIfNeeded(image, sequence, now)
+        val nowMillis = SystemClock.elapsedRealtime()
+        reportFrameMetadataIfNeeded(image, sequence, nowMillis)
 
-        if (now - lastOcrStartedTimeMillis < OCR_INTERVAL_MILLIS ||
+        if (nowMillis - lastOcrStartedTimeMillis < OCR_INTERVAL_MILLIS ||
             !isOcrProcessing.compareAndSet(false, true)
         ) {
             image.close()
@@ -52,12 +69,14 @@ class FrameAnalyzer(
             return
         }
 
-        lastOcrStartedTimeMillis = now
+        lastOcrStartedTimeMillis = nowMillis
         try {
+            val sourceTransform = imageProxyTransformFactory.getOutputTransform(image)
+            val rotationDegrees = image.imageInfo.rotationDegrees
             ocrEngine.process(
                 OcrInput.CameraFrame(
                     image = mediaImage,
-                    rotationDegrees = image.imageInfo.rotationDegrees,
+                    rotationDegrees = rotationDegrees,
                 ),
             ) { result ->
                 try {
@@ -65,7 +84,12 @@ class FrameAnalyzer(
                         result.fold(
                             onSuccess = { ocrResult ->
                                 logOcrResultIfNeeded(ocrResult)
-                                onOcrResult(ocrResult)
+                                onOcrResult(
+                                    OcrFrameResult(
+                                        ocrResult = ocrResult,
+                                        sourceTransform = sourceTransform,
+                                    ),
+                                )
                             },
                             onFailure = { exception ->
                                 Log.e(TAG, "实时 OCR 处理失败", exception)
@@ -104,7 +128,8 @@ class FrameAnalyzer(
         Log.d(
             TAG,
             "收到 Camera Frame：${metadata.width}x${metadata.height}, " +
-                "rotationDegrees=${metadata.rotationDegrees}, sequence=$sequence",
+                "rotationDegrees=${metadata.rotationDegrees}, cropRect=${image.cropRect}, " +
+                "sequence=$sequence",
         )
         resultExecutor.execute { onFrameObserved(metadata) }
     }

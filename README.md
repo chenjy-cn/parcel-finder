@@ -56,7 +56,7 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 3：⏳ On-device OCR Evaluation（3A 已完成，整体尚未完成）
 - Phase 3A：✅ ML Kit Bundled OCR 基础接入及 Huawei P40 Pro 真机验证完成
 - Phase 4：✅ Target Matching 基础实现完成
-- Phase 5：⏳ Bounding Box
+- Phase 5：✅ Bounding Box Overlay V1 完成
 - Phase 6：⏳ 性能优化
 - Phase 7：⏳ Tracking 和稳定性优化
 - Phase 8：⏳ Multi-target Search
@@ -114,11 +114,26 @@ Phase 4 已完成以下内容：
 - 使用 `ViewModel` + `SavedStateHandle` 保存 Search Session；从桌面或其他 App 返回时可恢复 Search 页面和目标号码
 - APP 内 Back 会明确结束当前 Search Session 并返回首页
 - Huawei P40 Pro 真机已验证 Camera、OCR、Matcher 和 Search Session restoration 正常
-- 当前尚未实现 Bounding Box；将在后续 Phase 单独处理
+
+Phase 5 已完成以下内容：
+
+- Camera → OCR → Matcher → Bounding Box 完整链路已经工作
+- 使用 ML Kit 匹配 Element 的 Bounding Box 作为红框数据来源，不使用整段 OCR 文本推算坐标
+- 使用 CameraX 官方 `ImageProxyTransformFactory`、`PreviewView.outputTransform` 和 `CoordinateTransform` 完成图像坐标到 Preview 坐标的转换
+- Preview 与 ImageAnalysis 使用同一个 CameraX `ViewPort`，Preview 使用 `FILL_CENTER`
+- Huawei P40 Pro 已完成 rotation `90°` 真机验证，红框能够定位目标区域
+- 最终真机 Smoke Test：`2432` → `2432` 正确显示找到目标与红框；`2432` → `12432` 显示继续寻找且无红框
+- 最终验证：32 项 Unit Test 与 Huawei P40 Pro 上 12 项 Android/UI Test 全部通过，Build、Lint、Offline Build 成功
+- Bounding Box Hold 为 `400 ms`，Found Hold 为 `800 ms`
+- 未加入固定坐标 Offset，也未加入 Bounding Box visual padding
+- Huawei P40 Pro 的典型 Box age 约为 `200～300 ms`；手持移动时可观察到轻微视觉滞后
+- 近距离或手持运动时红框可能存在轻微位置误差，部分距离或 Frame 下更偏向覆盖 `432`、未必完整覆盖第一个 `2`；在接近真实使用距离时整体表现更合理
+- Tracking、Smoothing 尚未实现，Phase 6 将专门评估实时性、稳定性和小比例对称 visual padding
+- 当前结果不能宣称最终约 1 秒目标或最终产品性能已经完成
 
 Phase 3 仍未整体完成。PP-OCR 对比、识别策略选择，以及不同 OCR 间隔下的正式性能 Benchmark 仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
-当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，便于后续增加 Bounding Box 和箭头。当前已实现基础目标匹配，但尚未实现画面 Bounding Box 标注。
+当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，当前已实现基础目标匹配和红色 Bounding Box V1；箭头、Tracking 和 Smoothing 尚未实现。
 
 ## 项目结构
 
@@ -139,7 +154,10 @@ app/src/
 │   │   └── ui/
 │   │       ├── ParcelFinderApp.kt
 │   │       ├── ParcelFinderViewModel.kt
-│   │       ├── camera/CameraScreen.kt
+│   │       ├── camera/
+│   │       │   ├── BoundingBoxCoordinateMapper.kt
+│   │       │   ├── BoundingBoxOverlay.kt
+│   │       │   └── CameraScreen.kt
 │   │       ├── home/HomeScreen.kt
 │   │       └── theme/Theme.kt
 │   ├── AndroidManifest.xml

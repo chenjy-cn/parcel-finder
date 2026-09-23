@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -63,12 +64,21 @@ class CameraController(context: Context) : AutoCloseable {
                         .build()
                         .also { it.setAnalyzer(analysisExecutor, analyzer) }
 
+                    val viewPort = checkNotNull(previewView.viewPort) {
+                        "PreviewView layout is not ready"
+                    }
+                    val useCaseGroup = UseCaseGroup.Builder()
+                        // Preview 与 ImageAnalysis 共用 ViewPort，保证官方坐标变换考虑相同裁剪区域。
+                        .setViewPort(viewPort)
+                        .addUseCase(preview)
+                        .addUseCase(analysis)
+                        .build()
+
                     provider.unbindAll()
                     provider.bindToLifecycle(
                         lifecycleOwner,
                         CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis,
+                        useCaseGroup,
                     )
 
                     cameraProvider = provider

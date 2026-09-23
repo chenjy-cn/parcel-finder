@@ -2,7 +2,6 @@ package com.example.parcelfinder.domain.pickup
 
 import android.graphics.Rect
 import com.example.parcelfinder.ocr.OcrResult
-import com.example.parcelfinder.ocr.OcrTextElement
 
 data class PickupCodeMatchResult(
     val isMatch: Boolean,
