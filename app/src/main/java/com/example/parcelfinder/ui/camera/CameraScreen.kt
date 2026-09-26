@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,6 +64,7 @@ import com.example.parcelfinder.camera.DetectionSample
 import com.example.parcelfinder.camera.FrameAnalyzer
 import com.example.parcelfinder.camera.FrameMetadata
 import com.example.parcelfinder.camera.OcrBenchmarkRecorder
+import com.example.parcelfinder.domain.feedback.FoundFeedbackConfig
 import com.example.parcelfinder.domain.pickup.PickupCodeMatchResult
 import com.example.parcelfinder.domain.pickup.PickupCodeMatcher
 import com.example.parcelfinder.ocr.OcrEngine
@@ -76,6 +78,8 @@ fun CameraScreen(
     ocrEngineFactory: () -> OcrEngine,
     permissionRequestAlreadyMade: Boolean,
     onPermissionRequestStarted: () -> Unit,
+    onTargetMatched: (Long) -> Boolean,
+    onTargetNotMatched: (Long) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -118,6 +122,8 @@ fun CameraScreen(
         CameraPreviewContent(
             pickupCode = pickupCode,
             ocrEngineFactory = ocrEngineFactory,
+            onTargetMatched = onTargetMatched,
+            onTargetNotMatched = onTargetNotMatched,
             onBack = onBack,
             modifier = modifier,
         )
@@ -144,11 +150,16 @@ fun CameraScreen(
 private fun CameraPreviewContent(
     pickupCode: String,
     ocrEngineFactory: () -> OcrEngine,
+    onTargetMatched: (Long) -> Boolean,
+    onTargetNotMatched: (Long) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = context.findActivity() as LifecycleOwner
+    val foundHapticFeedback = remember(context) { FoundHapticFeedback(context) }
+    val currentOnTargetMatched by rememberUpdatedState(onTargetMatched)
+    val currentOnTargetNotMatched by rememberUpdatedState(onTargetNotMatched)
     val cameraController = remember { CameraController(context) }
     val ocrEngine = remember { ocrEngineFactory() }
     val pickupCodeMatcher = remember { PickupCodeMatcher() }
@@ -204,6 +215,11 @@ private fun CameraPreviewContent(
                 latestMatchingTimeNanos = matchResult.matchingProcessingTimeNanos
                 val now = SystemClock.elapsedRealtime()
                 if (matchResult.isMatch) {
+                    if (currentOnTargetMatched(now) &&
+                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                    ) {
+                        foundHapticFeedback.pulse()
+                    }
                     displayedMatchResult = matchResult
                     // 这里必须显示 Matcher 真正选中的 OCR Element，不能用整段摘要冒充匹配来源。
                     matchedOcrText = matchResult.matchedText
@@ -233,9 +249,12 @@ private fun CameraPreviewContent(
                             boxPublishedNanos = SystemClock.elapsedRealtimeNanos()
                         }
                     }
-                } else if (now >= matchHoldUntilMillis) {
-                    displayedMatchResult = null
-                    matchedOcrText = null
+                } else {
+                    currentOnTargetNotMatched(now)
+                    if (now >= matchHoldUntilMillis) {
+                        displayedMatchResult = null
+                        matchedOcrText = null
+                    }
                 }
                 if (!matchResult.isMatch && now >= boxHoldUntilMillis) {
                     displayedBoundingBox = null
@@ -459,6 +478,7 @@ private fun CameraPreviewContent(
             displayedMatchResult = displayedMatchResult,
             matchedOcrText = matchedOcrText,
             latestMatchingTimeNanos = latestMatchingTimeNanos,
+            showDebugDetails = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -553,17 +573,52 @@ private fun CameraStatusOverlay(
     displayedMatchResult: PickupCodeMatchResult?,
     matchedOcrText: String?,
     latestMatchingTimeNanos: Long?,
+    showDebugDetails: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val isFound = displayedMatchResult != null
     Card(
         modifier = modifier
             .fillMaxWidth()
             .padding(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isFound) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            Text(
+                text = if (isFound) {
+                    stringResource(R.string.target_found, pickupCode)
+                } else {
+                    stringResource(R.string.target_searching, pickupCode)
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                color = if (isFound) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.testTag("target_match_status"),
+            )
+            if (cameraStatus is CameraStatus.Error) {
+                Text(text = cameraStatus.message, color = MaterialTheme.colorScheme.error)
+            }
+            if (ocrErrorMessage != null) {
+                Text(
+                    text = ocrErrorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                )
+            }
+            if (showDebugDetails) {
             Text(
                 text = when (cameraStatus) {
                     CameraStatus.Initializing -> stringResource(R.string.camera_status_initializing)
@@ -571,15 +626,9 @@ private fun CameraStatusOverlay(
                     CameraStatus.Streaming -> stringResource(R.string.camera_status_streaming)
                     is CameraStatus.Error -> stringResource(R.string.camera_status_error)
                 },
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.testTag("camera_status"),
             )
-            if (cameraStatus is CameraStatus.Error) {
-                Text(
-                    text = cameraStatus.message,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
             if (frameMetadata != null) {
                 Text(
                     text = stringResource(
@@ -589,25 +638,11 @@ private fun CameraStatusOverlay(
                         frameMetadata.rotationDegrees,
                         frameMetadata.sequence,
                     ),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.testTag("frame_metadata"),
                 )
             }
-            Text(
-                text = if (displayedMatchResult != null) {
-                    stringResource(R.string.target_found, pickupCode)
-                } else {
-                    stringResource(R.string.target_searching, pickupCode)
-                },
-                style = MaterialTheme.typography.titleMedium,
-                color = if (displayedMatchResult != null) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.testTag("target_match_status"),
-            )
-            if (displayedMatchResult != null && matchedOcrText != null) {
+            if (isFound && matchedOcrText != null) {
                 Text(
                     text = stringResource(R.string.target_recognized_content, matchedOcrText),
                     style = MaterialTheme.typography.bodyMedium,
@@ -663,13 +698,6 @@ private fun CameraStatusOverlay(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("ocr_processed_count"),
             )
-            if (ocrErrorMessage != null) {
-                Text(
-                    text = ocrErrorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                )
             }
         }
     }
@@ -690,7 +718,7 @@ private const val MAX_DEBUG_TEXT_LENGTH = 120
 private const val ENABLE_SMOOTHING_AB_CONTROL = false
 // Phase 6A 已收尾。仅在明确需要性能回归时临时开启，Release 始终不显示。
 private const val ENABLE_BENCHMARK_CONTROLS = false
-private const val FOUND_HOLD_DURATION_MILLIS = 800L
+private const val FOUND_HOLD_DURATION_MILLIS = FoundFeedbackConfig.FOUND_HOLD_MS
 private const val BOX_HOLD_DURATION_MILLIS = 400L
 private const val BENCHMARK_UI_REFRESH_INTERVAL_MILLIS = 1_000L
 private const val BOX_AGE_SAMPLING_INTERVAL_MILLIS = 100L

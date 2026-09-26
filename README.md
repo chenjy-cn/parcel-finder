@@ -10,11 +10,9 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 2432
 ```
 
-未来可以使用 Android 手机摄像头扫描大量包裹。App 会在手机本地实时执行 OCR；如果识别到 `8-5-2432` 等包含目标号码的文字，将快速定位目标并提供：
+目前可以使用 Android 手机摄像头扫描包裹。App 在手机本地实时执行 OCR；如果识别到 `8-5-2432` 等包含目标号码的文字，会用红色 Bounding Box 标出目标，并在首次找到时提供一次短震动。后续仍可能增加：
 
-- Bounding Box
 - 箭头提示
-- 震动反馈
 
 目标体验是：正常情况下，目标号码进入清晰画面后，尽量在约 1 秒以内完成识别和标记。第一版可以接受 1～2 秒。
 
@@ -60,7 +58,8 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 6：⏳ 性能与显示稳定性优化（Phase 6A、6B 已完成）
 - Phase 6A：✅ OCR interval Benchmark 完成，当前 V1 使用 `150 ms`
 - Phase 6B：✅ Bounding Box Stabilization V1 完成
-- Phase 7：⏳ Tracking 和稳定性优化
+- Phase 7：⏳ 寻找反馈与后续体验优化（Phase 7A 已完成）
+- Phase 7A：✅ Found Feedback UX V1 完成
 - Phase 8：⏳ Multi-target Search
 - Phase 9：⏳ Screenshot Import
 
@@ -162,6 +161,15 @@ Phase 6B 已完成 Bounding Box Stabilization V1：
 - Debug A/B 开关保留在代码中但默认隐藏，普通 Debug Camera 页面不显示；Release 不显示测试控件
 - 当前结论仅适用于本次 Huawei P40 Pro 实测，不能宣称红框完全稳定，也不能保证所有设备表现相同
 
+Phase 7A 已完成 Found Feedback UX V1：
+
+- `SEARCHING → FOUND` 首次转换时执行一次 `45 ms` 短震动；连续 Match 不会重复震动
+- Found Hold `800 ms` 内短暂 OCR 漏检不重新触发；真正 Lost → Searching → Found 后允许再次震动
+- 新 Target 或新 Search Session 会重新待命；反馈状态由 `ViewModel` + `SavedStateHandle` 保存，避免同一持续 Found 因 Activity 重建或 Camera rebind 重复震动
+- Camera 页面突出显示“正在寻找 2432”或“✅ 找到 2432”，保留红色 Bounding Box；OCR 时间、最近识别内容、帧数和匹配耗时仅在 Debug 构建中以较低视觉层级显示
+- Huawei P40 Pro 已完成 Test A–E 人工验证：首次命中、持续命中、短暂 OCR 波动、真正丢失后再次命中，以及 `2432` → `12432` 负例均通过；Found Visual 与红框工作正常
+- 没有加入 Direction Arrow：现有 Bounding Box 已承担目标位置指示；不同 Android 设备的震动体验尚未逐一验证
+
 Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
 当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，当前已实现基础目标匹配、红色 Bounding Box 与轻量 Adaptive Smoothing V1；箭头和更复杂的 Tracking 尚未实现。
@@ -185,6 +193,7 @@ app/src/
 │   │   ├── domain/pickup/
 │   │   │   ├── PickupCodeMatcher.kt
 │   │   │   └── PickupCodeRules.kt
+│   │   ├── domain/feedback/FoundFeedbackController.kt
 │   │   └── ui/
 │   │       ├── ParcelFinderApp.kt
 │   │       ├── ParcelFinderViewModel.kt
@@ -192,6 +201,7 @@ app/src/
 │   │       │   ├── BoundingBoxCoordinateMapper.kt
 │   │       │   ├── BoundingBoxOverlay.kt
 │   │       │   ├── BoundingBoxStabilizer.kt
+│   │       │   ├── FoundHapticFeedback.kt
 │   │       │   └── CameraScreen.kt
 │   │       ├── home/HomeScreen.kt
 │   │       └── theme/Theme.kt

@@ -21,6 +21,8 @@ fun ParcelFinderApp(
             ocrEngineFactory = { MlKitOcrEngine() },
             permissionRequestAlreadyMade = parcelFinderViewModel.cameraPermissionRequested,
             onPermissionRequestStarted = parcelFinderViewModel::markCameraPermissionRequested,
+            onTargetMatched = parcelFinderViewModel::onTargetMatched,
+            onTargetNotMatched = parcelFinderViewModel::onTargetNotMatched,
             onBack = parcelFinderViewModel::endSearching,
         )
     }
