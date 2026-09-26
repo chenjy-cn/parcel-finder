@@ -73,6 +73,8 @@ Phase 1 已完成以下内容：
 - Android Emulator UI Test
 - Android Lint
 
+取件码输入框使用通用的 `KeyboardType.Text`，不再使用 `KeyboardType.Ascii` 向 IME 请求 ASCII／英文布局；仍保持单行输入和 `ImeAction.Done`，最终有效取件码仍由原有规则限制为数字与普通连字符。Huawei P40 Pro 人工 IME Test A–E 已通过：中文九键可保持，`2432` 与 `8-5-2432` 均能正常输入和开始搜索，Camera → Back 与切换其他 App 后再次聚焦也未被 App 主动切回英文键盘。具体键盘布局最终仍由用户使用的 Android IME 决定，不能保证所有输入法表现相同。
+
 Phase 2 已完成以下内容：
 
 - 后置摄像头实时 Preview

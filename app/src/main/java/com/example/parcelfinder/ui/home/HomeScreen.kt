@@ -118,7 +118,8 @@ private fun HomeContent(
                 isError = error != null,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Ascii,
+                    // 不使用 Ascii（会提示 IME 强制 ASCII）；保留用户自行选择的语言/布局。
+                    keyboardType = KeyboardType.Text,
                     imeAction = ImeAction.Done,
                 ),
             )
