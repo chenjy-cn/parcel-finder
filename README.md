@@ -57,8 +57,9 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 3A：✅ ML Kit Bundled OCR 基础接入及 Huawei P40 Pro 真机验证完成
 - Phase 4：✅ Target Matching 基础实现完成
 - Phase 5：✅ Bounding Box Overlay V1 完成
-- Phase 6：⏳ 性能优化（Phase 6A 已完成，后续阶段尚未开始）
+- Phase 6：⏳ 性能与显示稳定性优化（Phase 6A、6B 已完成）
 - Phase 6A：✅ OCR interval Benchmark 完成，当前 V1 使用 `150 ms`
+- Phase 6B：✅ Bounding Box Stabilization V1 完成
 - Phase 7：⏳ Tracking 和稳定性优化
 - Phase 8：⏳ Multi-target Search
 - Phase 9：⏳ Screenshot Import
@@ -149,11 +150,21 @@ Huawei P40 Pro 的静止场景对照如下；不同轮次的光照、取景和�
 
 `200 ms` 的另一轮完整 Moving Segment（`200-MOVING-468723238135735`）持续 31.2 秒：OCR `4.5 次/秒`、OCR 耗时中位数 `76 ms`、Visible Box Age 中位数 `186.5 ms`、Busy `0`、失败 `0`。`300 ms` Moving 只有人工体感记录，没有可独立核对的 Segment 统计；最后额外一轮人工测试未确认点击的是 Static 还是 Moving，**不作为正式的 `150 ms` Moving Benchmark 证据**。因此目前没有可靠的 `150 ms` Moving Segment 数据，也不能宣称 `150 ms` 在所有设备上或理论上最优。
 
-当前 V1 选择 `150 ms`：在 Huawei P40 Pro 的现有测试下，OCR 频率、Box age、任务稳定性和主观流畅度达到可接受平衡。真机 Preview 整体较流畅，红框仍有轻微跳动与可感知滞后；较大幅度晃动时偶尔丢失目标，近距离部分 Frame 的框仍可能偏向覆盖 `432`。Tracking、Smoothing 与视觉框优化尚未实现，当前数据也不代表最终约 1 秒产品目标已经达成。
+当前 V1 选择 `150 ms`：在 Huawei P40 Pro 的现有测试下，OCR 频率、Box age、任务稳定性和主观流畅度达到可接受平衡。真机 Preview 整体较流畅，红框仍有轻微跳动与可感知滞后；较大幅度晃动时偶尔丢失目标，近距离部分 Frame 的框仍可能偏向覆盖 `432`。Phase 6A 测量时尚未加入 Smoothing；这些数据也不代表最终约 1 秒产品目标已经达成。
+
+Phase 6B 已完成 Bounding Box Stabilization V1：
+
+- 采用独立、轻量的 Adaptive Bounding Box Smoothing，仅处理 CameraX `CoordinateTransform` 之后的 Preview-space 目标框；小幅抖动较强平滑，中等移动快速跟随，大幅跳变直接采用新框
+- ML Kit OCR 原始 Bounding Box、Matcher 和 CoordinateTransform 均未修改；未加入固定坐标 Offset、visual padding 或更复杂的 Tracking 算法
+- Smoothing 正式默认 `ON`；Box Hold 仍为 `400 ms`、Found Hold 仍为 `800 ms`、OCR interval 仍为 `150 ms`
+- Huawei P40 Pro 已完成静止与正常左右移动的人工 A/B：ON 相比 OFF 只有小幅稳定性改善，静止时仍有轻微 jitter；移动与晃动时红框跟随、Preview 流畅度处于当前 V1 可接受范围，未观察到明显不可接受的拖尾
+- 最终真机负例 `2432` → `12432`：OCR 可读到 `12432`，页面未显示找到目标 `2432`，也没有目标红框
+- Debug A/B 开关保留在代码中但默认隐藏，普通 Debug Camera 页面不显示；Release 不显示测试控件
+- 当前结论仅适用于本次 Huawei P40 Pro 实测，不能宣称红框完全稳定，也不能保证所有设备表现相同
 
 Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
-当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，当前已实现基础目标匹配和红色 Bounding Box V1；箭头、Tracking 和 Smoothing 尚未实现。
+当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，当前已实现基础目标匹配、红色 Bounding Box 与轻量 Adaptive Smoothing V1；箭头和更复杂的 Tracking 尚未实现。
 
 ## 项目结构
 
@@ -180,6 +191,7 @@ app/src/
 │   │       ├── camera/
 │   │       │   ├── BoundingBoxCoordinateMapper.kt
 │   │       │   ├── BoundingBoxOverlay.kt
+│   │       │   ├── BoundingBoxStabilizer.kt
 │   │       │   └── CameraScreen.kt
 │   │       ├── home/HomeScreen.kt
 │   │       └── theme/Theme.kt

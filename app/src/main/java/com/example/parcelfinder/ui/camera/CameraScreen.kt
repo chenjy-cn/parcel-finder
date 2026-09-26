@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -152,6 +153,17 @@ private fun CameraPreviewContent(
     val ocrEngine = remember { ocrEngineFactory() }
     val pickupCodeMatcher = remember { PickupCodeMatcher() }
     val boundingBoxCoordinateMapper = remember { BoundingBoxCoordinateMapper() }
+    val boundingBoxStabilizer = remember {
+        BoundingBoxStabilizer(
+            BoundingBoxStabilizerConfig(reacquisitionGapMs = BOX_HOLD_DURATION_MILLIS),
+        )
+    }
+    val currentPickupCode by rememberUpdatedState(pickupCode)
+    val showSmoothingToggle = remember(context) {
+        ENABLE_SMOOTHING_AB_CONTROL &&
+            context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    }
+    var smoothingEnabled by remember { mutableStateOf(true) }
     val benchmarkRecorder = remember { OcrBenchmarkRecorder() }
     val showBenchmarkControls = remember(context) {
         ENABLE_BENCHMARK_CONTROLS &&
@@ -171,6 +183,7 @@ private fun CameraPreviewContent(
     var latestMatchingTimeNanos by remember { mutableStateOf<Long?>(null) }
     var matchHoldUntilMillis by remember { mutableLongStateOf(0L) }
     var displayedBoundingBox by remember { mutableStateOf<PreviewBoundingBox?>(null) }
+    var latestRawBoundingBox by remember { mutableStateOf<PreviewBoundingBox?>(null) }
     var displayedBoxFrameReceivedNanos by remember { mutableStateOf<Long?>(null) }
     var boxHoldUntilMillis by remember { mutableLongStateOf(0L) }
     val frameAnalyzer = remember {
@@ -184,7 +197,7 @@ private fun CameraPreviewContent(
                 latestOcrProcessingTimeMs = result.processingTimeMs
                 val debugText = result.toDebugText()
                 debugText?.let { latestOcrText = it }
-                val matchResult = pickupCodeMatcher.match(pickupCode, result)
+                val matchResult = pickupCodeMatcher.match(currentPickupCode, result)
                 val matchFinishedNanos = SystemClock.elapsedRealtimeNanos()
                 var mappingFinishedNanos = matchFinishedNanos
                 var boxPublishedNanos: Long? = null
@@ -208,7 +221,12 @@ private fun CameraPreviewContent(
                         )
                         mappingFinishedNanos = SystemClock.elapsedRealtimeNanos()
                         mappingResult.boundingBox?.let { box ->
-                            displayedBoundingBox = box
+                            latestRawBoundingBox = box
+                            displayedBoundingBox = if (smoothingEnabled) {
+                                boundingBoxStabilizer.update(box, now, currentPickupCode)
+                            } else {
+                                box
+                            }
                             displayedBoxFrameReceivedNanos =
                                 frameResult.timing.frameReceivedElapsedNanos
                             boxHoldUntilMillis = now + BOX_HOLD_DURATION_MILLIS
@@ -221,7 +239,9 @@ private fun CameraPreviewContent(
                 }
                 if (!matchResult.isMatch && now >= boxHoldUntilMillis) {
                     displayedBoundingBox = null
+                    latestRawBoundingBox = null
                     displayedBoxFrameReceivedNanos = null
+                    boundingBoxStabilizer.reset()
                 }
                 if (showBenchmarkControls) {
                     benchmarkRecorder.record(
@@ -261,6 +281,34 @@ private fun CameraPreviewContent(
         onDispose { benchmarkRecorder.stop(frameAnalyzer.countersSnapshot()) }
     }
 
+    var lastSearchTarget by remember { mutableStateOf(pickupCode) }
+    LaunchedEffect(pickupCode) {
+        if (lastSearchTarget != pickupCode) {
+            lastSearchTarget = pickupCode
+            boundingBoxStabilizer.reset()
+            displayedBoundingBox = null
+            latestRawBoundingBox = null
+            displayedBoxFrameReceivedNanos = null
+            boxHoldUntilMillis = 0L
+            displayedMatchResult = null
+            matchedOcrText = null
+            matchHoldUntilMillis = 0L
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, boundingBoxStabilizer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                boundingBoxStabilizer.reset()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            boundingBoxStabilizer.reset()
+        }
+    }
+
     LaunchedEffect(displayedBoxFrameReceivedNanos, displayedBoundingBox, showBenchmarkControls) {
         if (!showBenchmarkControls) return@LaunchedEffect
         val frameReceived = displayedBoxFrameReceivedNanos ?: return@LaunchedEffect
@@ -279,7 +327,9 @@ private fun CameraPreviewContent(
         if (remainingMillis > 0L) delay(remainingMillis)
         if (SystemClock.elapsedRealtime() >= boxHoldUntilMillis) {
             displayedBoundingBox = null
+            latestRawBoundingBox = null
             displayedBoxFrameReceivedNanos = null
+            boundingBoxStabilizer.reset()
         }
     }
 
@@ -295,6 +345,7 @@ private fun CameraPreviewContent(
             }
             view.previewStreamState.observe(lifecycleOwner, streamObserver)
             view.doOnLayout {
+                boundingBoxStabilizer.reset()
                 cameraController.bind(
                     lifecycleOwner = lifecycleOwner,
                     previewView = view,
@@ -304,10 +355,14 @@ private fun CameraPreviewContent(
             }
             onDispose {
                 view.previewStreamState.removeObserver(streamObserver)
+                boundingBoxStabilizer.reset()
                 cameraController.unbind()
             }
         } else {
-            onDispose { cameraController.unbind() }
+            onDispose {
+                boundingBoxStabilizer.reset()
+                cameraController.unbind()
+            }
         }
     }
 
@@ -356,6 +411,26 @@ private fun CameraPreviewContent(
             onBack = onBack,
             modifier = Modifier.align(Alignment.TopCenter),
         )
+        if (showSmoothingToggle) {
+            Card(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 80.dp, end = 12.dp),
+            ) {
+                TextButton(
+                    onClick = {
+                        boundingBoxStabilizer.reset()
+                        smoothingEnabled = !smoothingEnabled
+                        displayedBoundingBox = if (
+                            SystemClock.elapsedRealtime() < boxHoldUntilMillis
+                        ) latestRawBoundingBox else null
+                    },
+                    modifier = Modifier.testTag("smoothing_toggle"),
+                ) {
+                    Text("Box Smoothing: ${if (smoothingEnabled) "ON" else "OFF"}")
+                }
+            }
+        }
         if (showBenchmarkControls) {
             BenchmarkControls(
                 active = benchmarkActive,
@@ -611,6 +686,8 @@ private fun OcrResult.toDebugText(): String? = text
 
 private const val MAX_DEBUG_TEXT_LINES = 3
 private const val MAX_DEBUG_TEXT_LENGTH = 120
+// Phase 6B 人工 A/B 已结束；默认隐藏，未来仅在明确回归时于 Debug Build 开启。
+private const val ENABLE_SMOOTHING_AB_CONTROL = false
 // Phase 6A 已收尾。仅在明确需要性能回归时临时开启，Release 始终不显示。
 private const val ENABLE_BENCHMARK_CONTROLS = false
 private const val FOUND_HOLD_DURATION_MILLIS = 800L
