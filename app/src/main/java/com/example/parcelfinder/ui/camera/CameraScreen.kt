@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
@@ -55,8 +56,12 @@ import androidx.lifecycle.Observer
 import com.example.parcelfinder.R
 import com.example.parcelfinder.camera.CameraController
 import com.example.parcelfinder.camera.CameraStatus
+import com.example.parcelfinder.camera.BenchmarkSegmentSummary
+import com.example.parcelfinder.camera.BenchmarkTestType
+import com.example.parcelfinder.camera.DetectionSample
 import com.example.parcelfinder.camera.FrameAnalyzer
 import com.example.parcelfinder.camera.FrameMetadata
+import com.example.parcelfinder.camera.OcrBenchmarkRecorder
 import com.example.parcelfinder.domain.pickup.PickupCodeMatchResult
 import com.example.parcelfinder.domain.pickup.PickupCodeMatcher
 import com.example.parcelfinder.ocr.OcrEngine
@@ -147,6 +152,13 @@ private fun CameraPreviewContent(
     val ocrEngine = remember { ocrEngineFactory() }
     val pickupCodeMatcher = remember { PickupCodeMatcher() }
     val boundingBoxCoordinateMapper = remember { BoundingBoxCoordinateMapper() }
+    val benchmarkRecorder = remember { OcrBenchmarkRecorder() }
+    val showBenchmarkControls = remember(context) {
+        ENABLE_BENCHMARK_CONTROLS &&
+            context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    }
+    var benchmarkActive by remember { mutableStateOf(false) }
+    var benchmarkSummary by remember { mutableStateOf<BenchmarkSegmentSummary?>(null) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraStatus by remember { mutableStateOf<CameraStatus>(CameraStatus.Initializing) }
     var latestFrame by remember { mutableStateOf<FrameMetadata?>(null) }
@@ -159,6 +171,7 @@ private fun CameraPreviewContent(
     var latestMatchingTimeNanos by remember { mutableStateOf<Long?>(null) }
     var matchHoldUntilMillis by remember { mutableLongStateOf(0L) }
     var displayedBoundingBox by remember { mutableStateOf<PreviewBoundingBox?>(null) }
+    var displayedBoxFrameReceivedNanos by remember { mutableStateOf<Long?>(null) }
     var boxHoldUntilMillis by remember { mutableLongStateOf(0L) }
     val frameAnalyzer = remember {
         FrameAnalyzer(
@@ -172,6 +185,9 @@ private fun CameraPreviewContent(
                 val debugText = result.toDebugText()
                 debugText?.let { latestOcrText = it }
                 val matchResult = pickupCodeMatcher.match(pickupCode, result)
+                val matchFinishedNanos = SystemClock.elapsedRealtimeNanos()
+                var mappingFinishedNanos = matchFinishedNanos
+                var boxPublishedNanos: Long? = null
                 latestMatchingTimeNanos = matchResult.matchingProcessingTimeNanos
                 val now = SystemClock.elapsedRealtime()
                 if (matchResult.isMatch) {
@@ -190,9 +206,13 @@ private fun CameraPreviewContent(
                             previewWidth = view.width,
                             previewHeight = view.height,
                         )
+                        mappingFinishedNanos = SystemClock.elapsedRealtimeNanos()
                         mappingResult.boundingBox?.let { box ->
                             displayedBoundingBox = box
+                            displayedBoxFrameReceivedNanos =
+                                frameResult.timing.frameReceivedElapsedNanos
                             boxHoldUntilMillis = now + BOX_HOLD_DURATION_MILLIS
+                            boxPublishedNanos = SystemClock.elapsedRealtimeNanos()
                         }
                     }
                 } else if (now >= matchHoldUntilMillis) {
@@ -201,6 +221,23 @@ private fun CameraPreviewContent(
                 }
                 if (!matchResult.isMatch && now >= boxHoldUntilMillis) {
                     displayedBoundingBox = null
+                    displayedBoxFrameReceivedNanos = null
+                }
+                if (showBenchmarkControls) {
+                    benchmarkRecorder.record(
+                        DetectionSample(
+                            frameSequence = frameResult.timing.sequence,
+                            cameraTimestampNanos = frameResult.timing.cameraTimestampNanos,
+                            frameReceivedElapsedNanos = frameResult.timing.frameReceivedElapsedNanos,
+                            ocrStartedElapsedNanos = frameResult.timing.ocrStartedElapsedNanos,
+                            ocrFinishedElapsedNanos = frameResult.timing.ocrFinishedElapsedNanos,
+                            ocrProcessingTimeMs = result.processingTimeMs,
+                            matchFinishedElapsedNanos = matchFinishedNanos,
+                            mappingFinishedElapsedNanos = mappingFinishedNanos,
+                            boxPublishedElapsedNanos = boxPublishedNanos,
+                            isMatch = matchResult.isMatch,
+                        ),
+                    )
                 }
                 ocrErrorMessage = null
             },
@@ -210,12 +247,39 @@ private fun CameraPreviewContent(
         )
     }
 
+    LaunchedEffect(frameAnalyzer, benchmarkRecorder, showBenchmarkControls) {
+        if (!showBenchmarkControls) return@LaunchedEffect
+        while (true) {
+            delay(BENCHMARK_UI_REFRESH_INTERVAL_MILLIS)
+            val counters = frameAnalyzer.countersSnapshot()
+            benchmarkSummary = benchmarkRecorder.snapshot(counters) ?: benchmarkSummary
+            benchmarkRecorder.reportIfDue(counters)
+        }
+    }
+
+    DisposableEffect(benchmarkRecorder, frameAnalyzer) {
+        onDispose { benchmarkRecorder.stop(frameAnalyzer.countersSnapshot()) }
+    }
+
+    LaunchedEffect(displayedBoxFrameReceivedNanos, displayedBoundingBox, showBenchmarkControls) {
+        if (!showBenchmarkControls) return@LaunchedEffect
+        val frameReceived = displayedBoxFrameReceivedNanos ?: return@LaunchedEffect
+        while (displayedBoundingBox != null) {
+            benchmarkRecorder.recordVisibleBoxAge(
+                frameReceivedElapsedNanos = frameReceived,
+                nowNanos = SystemClock.elapsedRealtimeNanos(),
+            )
+            delay(BOX_AGE_SAMPLING_INTERVAL_MILLIS)
+        }
+    }
+
     LaunchedEffect(boxHoldUntilMillis) {
         if (boxHoldUntilMillis <= 0L) return@LaunchedEffect
         val remainingMillis = boxHoldUntilMillis - SystemClock.elapsedRealtime()
         if (remainingMillis > 0L) delay(remainingMillis)
         if (SystemClock.elapsedRealtime() >= boxHoldUntilMillis) {
             displayedBoundingBox = null
+            displayedBoxFrameReceivedNanos = null
         }
     }
 
@@ -292,6 +356,23 @@ private fun CameraPreviewContent(
             onBack = onBack,
             modifier = Modifier.align(Alignment.TopCenter),
         )
+        if (showBenchmarkControls) {
+            BenchmarkControls(
+                active = benchmarkActive,
+                summary = benchmarkSummary,
+                onStart = { type ->
+                    benchmarkSummary = benchmarkRecorder.start(type, frameAnalyzer.countersSnapshot())
+                    benchmarkActive = true
+                },
+                onStop = {
+                    benchmarkSummary = benchmarkRecorder.stop(frameAnalyzer.countersSnapshot())
+                    benchmarkActive = false
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 80.dp, end = 12.dp),
+            )
+        }
         CameraStatusOverlay(
             cameraStatus = cameraStatus,
             frameMetadata = latestFrame,
@@ -305,6 +386,48 @@ private fun CameraPreviewContent(
             latestMatchingTimeNanos = latestMatchingTimeNanos,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+    }
+}
+
+@Composable
+private fun BenchmarkControls(
+    active: Boolean,
+    summary: BenchmarkSegmentSummary?,
+    onStart: (BenchmarkTestType) -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(modifier = modifier.testTag("benchmark_controls")) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (active) {
+                TextButton(onClick = onStop, modifier = Modifier.testTag("benchmark_stop")) {
+                    Text("Stop Benchmark")
+                }
+            } else {
+                TextButton(
+                    onClick = { onStart(BenchmarkTestType.STATIC) },
+                    modifier = Modifier.testTag("benchmark_start_static"),
+                ) { Text("Start Static Benchmark") }
+                TextButton(
+                    onClick = { onStart(BenchmarkTestType.MOVING) },
+                    modifier = Modifier.testTag("benchmark_start_moving"),
+                ) { Text("Start Moving Benchmark") }
+            }
+            if (summary != null) {
+                val style = MaterialTheme.typography.labelSmall
+                Text(if (active) "Benchmark: running" else "Benchmark: stopped", style = style)
+                Text("ID: ${summary.id}", style = style, maxLines = 1)
+                Text("${summary.type} · ${summary.intervalMs} ms · ${summary.durationSeconds.toInt()} s", style = style)
+                Text("OCR: ${summary.ocrProcessed} · ${"%.1f".format(summary.actualOcrRate)} /s", style = style)
+                Text("OCR median: ${summary.ocrProcessing?.median?.toInt() ?: "—"} ms", style = style)
+                Text("Visible box age median: ${summary.visibleBoxAge?.median?.toInt() ?: "—"} ms", style = style)
+                Text("Match / No match: ${summary.matchCount} / ${summary.noMatchCount}", style = style)
+                Text("Busy / Interval skips: ${summary.busySkipped} / ${summary.intervalSkipped}", style = style)
+            }
+        }
     }
 }
 
@@ -488,8 +611,12 @@ private fun OcrResult.toDebugText(): String? = text
 
 private const val MAX_DEBUG_TEXT_LINES = 3
 private const val MAX_DEBUG_TEXT_LENGTH = 120
+// Phase 6A 已收尾。仅在明确需要性能回归时临时开启，Release 始终不显示。
+private const val ENABLE_BENCHMARK_CONTROLS = false
 private const val FOUND_HOLD_DURATION_MILLIS = 800L
 private const val BOX_HOLD_DURATION_MILLIS = 400L
+private const val BENCHMARK_UI_REFRESH_INTERVAL_MILLIS = 1_000L
+private const val BOX_AGE_SAMPLING_INTERVAL_MILLIS = 100L
 
 private fun Long.toRoundedUpMicroseconds(): Long = (this + NANOSECONDS_PER_MICROSECOND - 1L) /
     NANOSECONDS_PER_MICROSECOND

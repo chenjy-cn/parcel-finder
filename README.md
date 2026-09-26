@@ -57,7 +57,8 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 3A：✅ ML Kit Bundled OCR 基础接入及 Huawei P40 Pro 真机验证完成
 - Phase 4：✅ Target Matching 基础实现完成
 - Phase 5：✅ Bounding Box Overlay V1 完成
-- Phase 6：⏳ 性能优化
+- Phase 6：⏳ 性能优化（Phase 6A 已完成，后续阶段尚未开始）
+- Phase 6A：✅ OCR interval Benchmark 完成，当前 V1 使用 `150 ms`
 - Phase 7：⏳ Tracking 和稳定性优化
 - Phase 8：⏳ Multi-target Search
 - Phase 9：⏳ Screenshot Import
@@ -131,7 +132,26 @@ Phase 5 已完成以下内容：
 - Tracking、Smoothing 尚未实现，Phase 6 将专门评估实时性、稳定性和小比例对称 visual padding
 - 当前结果不能宣称最终约 1 秒目标或最终产品性能已经完成
 
-Phase 3 仍未整体完成。PP-OCR 对比、识别策略选择，以及不同 OCR 间隔下的正式性能 Benchmark 仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
+Phase 6A 已完成以下内容：
+
+- 将 OCR 最小启动间隔集中在 `OcrRuntimeConfig.MIN_START_INTERVAL_MS`，依次测试 `300 ms`、`200 ms`、`150 ms`；未测试 `100 ms`
+- 保持 CameraX `STRATEGY_KEEP_ONLY_LATEST`、`AtomicBoolean` 单 OCR Task、Bounding Box Hold `400 ms` 和 Found Hold `800 ms` 不变
+- 使用独立 Benchmark Segment 记录 OCR 处理频率、耗时、Match/No-match、Busy、失败，以及 Publish Box Age 与 Visible Box Age；两种 Box age 均从 ImageAnalysis 收到对应帧时起算，不等于完整的目标到高亮延迟
+- 正常 Camera Debug 页面默认隐藏 Benchmark 控件，不启动 Segment 就不会持续输出 Benchmark 汇总日志
+
+Huawei P40 Pro 的静止场景对照如下；不同轮次的光照、取景和测试窗口并非完全相同，不能把差异全部归因于 interval：
+
+| OCR interval | 实际 OCR 频率 | OCR 耗时中位数 | Visible Box Age 中位数 | 数据来源 |
+| --- | ---: | ---: | ---: | --- |
+| `300 ms` | 约 `3.1 次/秒` | `68.5 ms` | `197 ms` | 静止 Baseline，约 30 秒，前 5 秒预热后统计 |
+| `200 ms` | 约 `4.5 次/秒` | `84 ms` | `193 ms` | 静止测试约 34 秒时的 Debug UI 截图；最终 Segment 延续到 259 秒，不能将其全段平均值当作静止测试结果 |
+| `150 ms` | `6.2 次/秒` | `61 ms` | `150.5 ms` | 完整 `150-STATIC-482937451224712` Segment，31.7 秒，196 次 OCR、Match/No-match `193/3`、Busy `0`、OCR 失败 `0` |
+
+`200 ms` 的另一轮完整 Moving Segment（`200-MOVING-468723238135735`）持续 31.2 秒：OCR `4.5 次/秒`、OCR 耗时中位数 `76 ms`、Visible Box Age 中位数 `186.5 ms`、Busy `0`、失败 `0`。`300 ms` Moving 只有人工体感记录，没有可独立核对的 Segment 统计；最后额外一轮人工测试未确认点击的是 Static 还是 Moving，**不作为正式的 `150 ms` Moving Benchmark 证据**。因此目前没有可靠的 `150 ms` Moving Segment 数据，也不能宣称 `150 ms` 在所有设备上或理论上最优。
+
+当前 V1 选择 `150 ms`：在 Huawei P40 Pro 的现有测试下，OCR 频率、Box age、任务稳定性和主观流畅度达到可接受平衡。真机 Preview 整体较流畅，红框仍有轻微跳动与可感知滞后；较大幅度晃动时偶尔丢失目标，近距离部分 Frame 的框仍可能偏向覆盖 `432`。Tracking、Smoothing 与视觉框优化尚未实现，当前数据也不代表最终约 1 秒产品目标已经达成。
+
+Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
 当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，当前已实现基础目标匹配和红色 Bounding Box V1；箭头、Tracking 和 Smoothing 尚未实现。
 
@@ -144,7 +164,10 @@ app/src/
 │   │   ├── MainActivity.kt
 │   │   ├── camera/
 │   │   │   ├── CameraController.kt
-│   │   │   └── FrameAnalyzer.kt
+│   │   │   ├── FrameAnalyzer.kt
+│   │   │   ├── OcrRuntimeConfig.kt
+│   │   │   ├── BenchmarkSegment.kt
+│   │   │   └── OcrBenchmarkRecorder.kt
 │   │   ├── ocr/
 │   │   │   ├── OcrEngine.kt
 │   │   │   └── mlkit/MlKitOcrEngine.kt
