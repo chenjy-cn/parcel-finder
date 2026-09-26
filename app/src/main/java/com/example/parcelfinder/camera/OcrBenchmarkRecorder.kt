@@ -13,19 +13,24 @@ class OcrBenchmarkRecorder(
     fun start(
         type: BenchmarkTestType,
         counters: FrameCounters,
+        scenario: BenchmarkScenario = BenchmarkScenario.BASELINE,
+        target: String = "",
         nowNanos: Long = SystemClock.elapsedRealtimeNanos(),
     ): BenchmarkSegmentSummary {
         check(activeSegment == null) { "Stop the active benchmark before starting another" }
         val segment = BenchmarkSegment(
-            id = "$intervalMs-${type.name}-$nowNanos",
+            id = "$intervalMs-${scenario.name}-$nowNanos",
             intervalMs = intervalMs,
             type = type,
             startElapsedNanos = nowNanos,
             startingCounters = counters,
+            scenario = scenario,
+            target = target,
         )
         activeSegment = segment
         lastReportNanos = nowNanos
-        Log.i(TAG, "SEGMENT_START id=${segment.id} type=$type intervalMs=$intervalMs elapsedNs=$nowNanos")
+        // 不把 target 或 OCR 原文写入 Logcat；真实包裹只留下 Scenario 与数字统计。
+        Log.i(TAG, "SEGMENT_START id=${segment.id} type=$type scenario=$scenario intervalMs=$intervalMs elapsedNs=$nowNanos")
         return segment.summary(counters, nowNanos)
     }
 

@@ -4,6 +4,23 @@ import java.util.Locale
 
 enum class BenchmarkTestType { STATIC, MOVING }
 
+/** 人工选择的场景标签；不包含相机图像或 OCR 文本。 */
+enum class BenchmarkScenario {
+    BASELINE,
+    FULL_CODE,
+    NEGATIVE_BOUNDARY,
+    DISTANCE,
+    SMALL_TEXT,
+    ANGLE,
+    LOW_LIGHT,
+    GLARE,
+    MOTION,
+    MULTI_NUMBER,
+    MULTI_LABEL,
+    CLUTTER,
+    REAL_PARCEL,
+}
+
 /** 只保留当前人工测试段的样本；超过上限时明确标记截断，不会无限占用内存。 */
 class BenchmarkSegment(
     val id: String,
@@ -11,6 +28,8 @@ class BenchmarkSegment(
     val type: BenchmarkTestType,
     val startElapsedNanos: Long,
     private val startingCounters: FrameCounters,
+    val scenario: BenchmarkScenario = BenchmarkScenario.BASELINE,
+    val target: String = "",
 ) {
     private val detections = ArrayDeque<DetectionSample>()
     private val visibleBoxAges = ArrayDeque<Long>()
@@ -47,6 +66,8 @@ class BenchmarkSegment(
         return BenchmarkSegmentSummary(
             id = id,
             type = type,
+            scenario = scenario,
+            target = target,
             intervalMs = intervalMs,
             startElapsedNanos = startElapsedNanos,
             endElapsedNanos = nowNanos,
@@ -76,6 +97,9 @@ class BenchmarkSegment(
 data class BenchmarkSegmentSummary(
     val id: String,
     val type: BenchmarkTestType,
+    val scenario: BenchmarkScenario,
+    /** 仅用于当前 Debug UI；Logcat Summary 不输出取件码。 */
+    val target: String,
     val intervalMs: Long,
     val startElapsedNanos: Long,
     val endElapsedNanos: Long,
@@ -95,7 +119,7 @@ data class BenchmarkSegmentSummary(
     val droppedVisibleAgeSamples: Long,
 ) {
     fun toLogString(): String =
-        "id=$id type=$type intervalMs=$intervalMs startNs=$startElapsedNanos endNs=$endElapsedNanos " +
+        "id=$id type=$type scenario=$scenario intervalMs=$intervalMs startNs=$startElapsedNanos endNs=$endElapsedNanos " +
             "durationSec=${durationSeconds.oneDecimal()} framesReceived=$framesReceived " +
             "ocrProcessed=$ocrProcessed ocrHz=${actualOcrRate.oneDecimal()} " +
             "intervalSkipped=$intervalSkipped busySkipped=$busySkipped failures=$ocrFailures " +

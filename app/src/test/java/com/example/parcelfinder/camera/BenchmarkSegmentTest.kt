@@ -1,7 +1,9 @@
 package com.example.parcelfinder.camera
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BenchmarkSegmentTest {
@@ -45,6 +47,40 @@ class BenchmarkSegmentTest {
         assertEquals(1L, summary.noMatchCount)
         assertEquals(50.0, summary.publishBoxAge!!.median, 0.01)
         assertEquals(150.0, summary.visibleBoxAge!!.median, 0.01)
+    }
+
+    @Test
+    fun scenarioAndTargetStayInMemoryButTargetIsExcludedFromLogSummary() {
+        val segment = BenchmarkSegment(
+            id = "distance-1",
+            intervalMs = 150,
+            type = BenchmarkTestType.STATIC,
+            startElapsedNanos = 1_000_000_000,
+            startingCounters = counters(),
+            scenario = BenchmarkScenario.DISTANCE,
+            target = "private-test-target",
+        )
+        segment.record(detection(1_100_000_000, 1_140_000_000, matched = true))
+
+        val summary = segment.summary(counters(received = 1, succeeded = 1), 2_000_000_000)
+        assertEquals(BenchmarkScenario.DISTANCE, summary.scenario)
+        assertEquals("private-test-target", summary.target)
+        assertEquals(1L, summary.matchCount)
+        assertTrue(summary.toLogString().contains("scenario=DISTANCE"))
+        assertFalse(summary.toLogString().contains("private-test-target"))
+    }
+
+    @Test
+    fun requiredRealWorldScenarioLabelsAreAvailable() {
+        val names = BenchmarkScenario.entries.map { it.name }.toSet()
+        assertTrue(
+            names.containsAll(
+                setOf(
+                    "BASELINE", "DISTANCE", "ANGLE", "SMALL_TEXT", "LOW_LIGHT",
+                    "GLARE", "MOTION", "MULTI_LABEL", "CLUTTER", "NEGATIVE_BOUNDARY",
+                ),
+            ),
+        )
     }
 
     private fun detection(

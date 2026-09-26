@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +61,7 @@ import com.example.parcelfinder.R
 import com.example.parcelfinder.camera.CameraController
 import com.example.parcelfinder.camera.CameraStatus
 import com.example.parcelfinder.camera.BenchmarkSegmentSummary
+import com.example.parcelfinder.camera.BenchmarkScenario
 import com.example.parcelfinder.camera.BenchmarkTestType
 import com.example.parcelfinder.camera.DetectionSample
 import com.example.parcelfinder.camera.FrameAnalyzer
@@ -454,8 +457,17 @@ private fun CameraPreviewContent(
             BenchmarkControls(
                 active = benchmarkActive,
                 summary = benchmarkSummary,
-                onStart = { type ->
-                    benchmarkSummary = benchmarkRecorder.start(type, frameAnalyzer.countersSnapshot())
+                onStart = { scenario ->
+                    benchmarkSummary = benchmarkRecorder.start(
+                        type = if (scenario == BenchmarkScenario.MOTION) {
+                            BenchmarkTestType.MOVING
+                        } else {
+                            BenchmarkTestType.STATIC
+                        },
+                        counters = frameAnalyzer.countersSnapshot(),
+                        scenario = scenario,
+                        target = pickupCode,
+                    )
                     benchmarkActive = true
                 },
                 onStop = {
@@ -488,10 +500,12 @@ private fun CameraPreviewContent(
 private fun BenchmarkControls(
     active: Boolean,
     summary: BenchmarkSegmentSummary?,
-    onStart: (BenchmarkTestType) -> Unit,
+    onStart: (BenchmarkScenario) -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var selectedScenario by remember { mutableStateOf(BenchmarkScenario.BASELINE) }
+    var scenarioMenuExpanded by remember { mutableStateOf(false) }
     Card(modifier = modifier.testTag("benchmark_controls")) {
         Column(
             modifier = Modifier.padding(8.dp),
@@ -502,25 +516,42 @@ private fun BenchmarkControls(
                     Text("Stop Benchmark")
                 }
             } else {
+                Box {
+                    TextButton(
+                        onClick = { scenarioMenuExpanded = true },
+                        modifier = Modifier.testTag("benchmark_scenario_selector"),
+                    ) { Text("Scenario: ${selectedScenario.name} ▾") }
+                    DropdownMenu(
+                        expanded = scenarioMenuExpanded,
+                        onDismissRequest = { scenarioMenuExpanded = false },
+                    ) {
+                        BenchmarkScenario.entries.forEach { scenario ->
+                            DropdownMenuItem(
+                                text = { Text(scenario.name) },
+                                onClick = {
+                                    selectedScenario = scenario
+                                    scenarioMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
                 TextButton(
-                    onClick = { onStart(BenchmarkTestType.STATIC) },
-                    modifier = Modifier.testTag("benchmark_start_static"),
-                ) { Text("Start Static Benchmark") }
-                TextButton(
-                    onClick = { onStart(BenchmarkTestType.MOVING) },
-                    modifier = Modifier.testTag("benchmark_start_moving"),
-                ) { Text("Start Moving Benchmark") }
+                    onClick = { onStart(selectedScenario) },
+                    modifier = Modifier.testTag("benchmark_start"),
+                ) { Text("Start Benchmark") }
             }
             if (summary != null) {
                 val style = MaterialTheme.typography.labelSmall
                 Text(if (active) "Benchmark: running" else "Benchmark: stopped", style = style)
                 Text("ID: ${summary.id}", style = style, maxLines = 1)
-                Text("${summary.type} · ${summary.intervalMs} ms · ${summary.durationSeconds.toInt()} s", style = style)
+                Text("${summary.scenario} · ${summary.type} · ${summary.intervalMs} ms", style = style)
+                Text("Target: ${summary.target} · ${summary.durationSeconds.toInt()} s", style = style)
                 Text("OCR: ${summary.ocrProcessed} · ${"%.1f".format(summary.actualOcrRate)} /s", style = style)
                 Text("OCR median: ${summary.ocrProcessing?.median?.toInt() ?: "—"} ms", style = style)
-                Text("Visible box age median: ${summary.visibleBoxAge?.median?.toInt() ?: "—"} ms", style = style)
+                Text("Visible box age: ${summary.visibleBoxAge?.median?.toInt() ?: "—"} ms", style = style)
                 Text("Match / No match: ${summary.matchCount} / ${summary.noMatchCount}", style = style)
-                Text("Busy / Interval skips: ${summary.busySkipped} / ${summary.intervalSkipped}", style = style)
+                Text("Failure / Busy / Interval: ${summary.ocrFailures} / ${summary.busySkipped} / ${summary.intervalSkipped}", style = style)
             }
         }
     }
@@ -716,8 +747,8 @@ private const val MAX_DEBUG_TEXT_LINES = 3
 private const val MAX_DEBUG_TEXT_LENGTH = 120
 // Phase 6B 人工 A/B 已结束；默认隐藏，未来仅在明确回归时于 Debug Build 开启。
 private const val ENABLE_SMOOTHING_AB_CONTROL = false
-// Phase 6A 已收尾。仅在明确需要性能回归时临时开启，Release 始终不显示。
-private const val ENABLE_BENCHMARK_CONTROLS = false
+// Phase 8A 人工场景测试期间开启；仅 Debug Build 显示，Release 始终不显示。
+private const val ENABLE_BENCHMARK_CONTROLS = true
 private const val FOUND_HOLD_DURATION_MILLIS = FoundFeedbackConfig.FOUND_HOLD_MS
 private const val BOX_HOLD_DURATION_MILLIS = 400L
 private const val BENCHMARK_UI_REFRESH_INTERVAL_MILLIS = 1_000L
