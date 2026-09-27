@@ -1,11 +1,16 @@
 package com.example.parcelfinder.camera
 
 import android.content.Context
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCharacteristics
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -33,11 +38,13 @@ class CameraController(context: Context) : AutoCloseable {
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageAnalysis: ImageAnalysis? = null
 
+    @OptIn(markerClass = [ExperimentalCamera2Interop::class])
     fun bind(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
         analyzer: ImageAnalysis.Analyzer,
         onStatusChanged: (CameraStatus) -> Unit,
+        onAnalysisResolution: (AnalysisResolutionInfo) -> Unit,
     ) {
         val requestedSession = sessionVersion.incrementAndGet()
         onStatusChanged(CameraStatus.Initializing)
@@ -54,11 +61,36 @@ class CameraController(context: Context) : AutoCloseable {
                         return@addListener
                     }
 
+                    val cameraInfo = Camera2CameraInfo.from(
+                        provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA),
+                    )
+                    val streamMap = checkNotNull(
+                        cameraInfo.getCameraCharacteristic(
+                            CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP,
+                        ),
+                    ) { "Back camera has no stream configuration map" }
+                    val yuvSizes = checkNotNull(streamMap.getOutputSizes(ImageFormat.YUV_420_888)) {
+                        "Back camera has no YUV_420_888 output sizes"
+                    }
+                    val candidates = CameraAnalysisResolutionPolicy.orderedCandidates(yuvSizes)
+                    val requestedSize = checkNotNull(
+                        CameraAnalysisResolutionPolicy.requestedSize(yuvSizes),
+                    ) { "Back camera has no usable YUV_420_888 output sizes" }
+                    val maxStillSize = streamMap.getOutputSizes(ImageFormat.JPEG)
+                        ?.let(CameraAnalysisResolutionPolicy::orderedCandidates)
+                        ?.firstOrNull()
+                    Log.i(
+                        TAG,
+                        "Back camera YUV candidates=$candidates; highestJPEG=$maxStillSize; " +
+                            "requestedAnalysis=$requestedSize",
+                    )
+
                     val preview = Preview.Builder()
                         .build()
                         .also { it.surfaceProvider = previewView.surfaceProvider }
 
                     val analysis = ImageAnalysis.Builder()
+                        .setResolutionSelector(CameraAnalysisResolutionPolicy.selector(requestedSize))
                         // 只保留最新帧，避免未来 OCR 处理较慢时产生帧积压和高延迟。
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
@@ -83,6 +115,13 @@ class CameraController(context: Context) : AutoCloseable {
 
                     cameraProvider = provider
                     imageAnalysis = analysis
+                    val resolutionInfo = AnalysisResolutionInfo(
+                        requested = requestedSize,
+                        selectedByCameraX = analysis.resolutionInfo?.resolution,
+                        previewSelectedByCameraX = preview.resolutionInfo?.resolution,
+                    )
+                    Log.i(TAG, "Bound resolutions=$resolutionInfo")
+                    onAnalysisResolution(resolutionInfo)
                     onStatusChanged(CameraStatus.Bound)
                 } catch (exception: Exception) {
                     Log.e(TAG, "CameraX 绑定失败", exception)

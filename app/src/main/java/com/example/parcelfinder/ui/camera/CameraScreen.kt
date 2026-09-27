@@ -60,11 +60,13 @@ import androidx.lifecycle.Observer
 import com.example.parcelfinder.R
 import com.example.parcelfinder.camera.CameraController
 import com.example.parcelfinder.camera.CameraStatus
+import com.example.parcelfinder.camera.AnalysisResolutionInfo
 import com.example.parcelfinder.camera.BenchmarkSegmentSummary
 import com.example.parcelfinder.camera.BenchmarkScenario
 import com.example.parcelfinder.camera.BenchmarkTestType
 import com.example.parcelfinder.camera.DetectionSample
 import com.example.parcelfinder.camera.FrameAnalyzer
+import com.example.parcelfinder.camera.FrameCounters
 import com.example.parcelfinder.camera.FrameMetadata
 import com.example.parcelfinder.camera.OcrBenchmarkRecorder
 import com.example.parcelfinder.domain.feedback.FoundFeedbackConfig
@@ -183,11 +185,17 @@ private fun CameraPreviewContent(
         ENABLE_BENCHMARK_CONTROLS &&
             context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     }
+    val showDebugDetails = remember(context) {
+        context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    }
     var benchmarkActive by remember { mutableStateOf(false) }
     var benchmarkSummary by remember { mutableStateOf<BenchmarkSegmentSummary?>(null) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraStatus by remember { mutableStateOf<CameraStatus>(CameraStatus.Initializing) }
     var latestFrame by remember { mutableStateOf<FrameMetadata?>(null) }
+    var analysisResolutionInfo by remember { mutableStateOf<AnalysisResolutionInfo?>(null) }
+    var debugFrameCounters by remember { mutableStateOf<FrameCounters?>(null) }
+    var recentOcrRate by remember { mutableStateOf<Double?>(null) }
     var latestOcrText by remember { mutableStateOf<String?>(null) }
     var latestOcrProcessingTimeMs by remember { mutableStateOf<Long?>(null) }
     var ocrProcessedCount by remember { mutableLongStateOf(0L) }
@@ -289,6 +297,29 @@ private fun CameraPreviewContent(
         )
     }
 
+    LaunchedEffect(frameAnalyzer, showDebugDetails) {
+        if (!showDebugDetails) return@LaunchedEffect
+        val samples = ArrayDeque<Pair<Long, Long>>()
+        while (true) {
+            delay(1_000L)
+            val now = SystemClock.elapsedRealtime()
+            val counters = frameAnalyzer.countersSnapshot()
+            debugFrameCounters = counters
+            samples.addLast(now to (counters.succeeded + counters.failed))
+            while (samples.size > 2 && now - samples.first().first > 5_000L) {
+                samples.removeFirst()
+            }
+            if (samples.size >= 2) {
+                val oldest = samples.first()
+                val elapsedMs = now - oldest.first
+                if (elapsedMs > 0L) {
+                    recentOcrRate = (counters.succeeded + counters.failed - oldest.second) *
+                        1_000.0 / elapsedMs
+                }
+            }
+        }
+    }
+
     LaunchedEffect(frameAnalyzer, benchmarkRecorder, showBenchmarkControls) {
         if (!showBenchmarkControls) return@LaunchedEffect
         while (true) {
@@ -373,6 +404,7 @@ private fun CameraPreviewContent(
                     previewView = view,
                     analyzer = frameAnalyzer,
                     onStatusChanged = { cameraStatus = it },
+                    onAnalysisResolution = { analysisResolutionInfo = it },
                 )
             }
             onDispose {
@@ -482,6 +514,9 @@ private fun CameraPreviewContent(
         CameraStatusOverlay(
             cameraStatus = cameraStatus,
             frameMetadata = latestFrame,
+            analysisResolutionInfo = analysisResolutionInfo,
+            frameCounters = debugFrameCounters,
+            recentOcrRate = recentOcrRate,
             latestOcrText = latestOcrText,
             latestOcrProcessingTimeMs = latestOcrProcessingTimeMs,
             ocrProcessedCount = ocrProcessedCount,
@@ -490,7 +525,7 @@ private fun CameraPreviewContent(
             displayedMatchResult = displayedMatchResult,
             matchedOcrText = matchedOcrText,
             latestMatchingTimeNanos = latestMatchingTimeNanos,
-            showDebugDetails = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0,
+            showDebugDetails = showDebugDetails,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -596,6 +631,9 @@ private fun CameraTopOverlay(
 private fun CameraStatusOverlay(
     cameraStatus: CameraStatus,
     frameMetadata: FrameMetadata?,
+    analysisResolutionInfo: AnalysisResolutionInfo?,
+    frameCounters: FrameCounters?,
+    recentOcrRate: Double?,
     latestOcrText: String?,
     latestOcrProcessingTimeMs: Long?,
     ocrProcessedCount: Long,
@@ -671,6 +709,26 @@ private fun CameraStatusOverlay(
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.testTag("frame_metadata"),
+                )
+            }
+            analysisResolutionInfo?.let { resolution ->
+                Text(
+                    text = "Requested analysis: ${resolution.requested.width} × " +
+                        "${resolution.requested.height}",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                val actual = resolution.selectedByCameraX
+                Text(
+                    text = "Actual analysis: ${actual?.width ?: "—"} × " +
+                        "${actual?.height ?: "—"}",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            frameCounters?.let { counters ->
+                Text(
+                    text = "OCR rate (~5s): ${recentOcrRate?.let { "%.1f".format(it) } ?: "—"}/s " +
+                        "· Busy: ${counters.skippedBusy} · Interval: ${counters.skippedInterval}",
+                    style = MaterialTheme.typography.labelSmall,
                 )
             }
             if (isFound && matchedOcrText != null) {
