@@ -7,15 +7,18 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.camera.view.TransformExperimental
 import androidx.camera.view.PreviewView
+import androidx.camera.view.transform.CoordinateTransform
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,12 +64,13 @@ import com.example.parcelfinder.R
 import com.example.parcelfinder.camera.CameraController
 import com.example.parcelfinder.camera.CameraStatus
 import com.example.parcelfinder.camera.AnalysisResolutionInfo
+import com.example.parcelfinder.camera.AdaptiveResolutionDebugInfo
+import com.example.parcelfinder.camera.AnalysisResolutionMode
 import com.example.parcelfinder.camera.BenchmarkSegmentSummary
 import com.example.parcelfinder.camera.BenchmarkScenario
 import com.example.parcelfinder.camera.BenchmarkTestType
 import com.example.parcelfinder.camera.DetectionSample
 import com.example.parcelfinder.camera.FrameAnalyzer
-import com.example.parcelfinder.camera.FrameCounters
 import com.example.parcelfinder.camera.FrameMetadata
 import com.example.parcelfinder.camera.OcrBenchmarkRecorder
 import com.example.parcelfinder.domain.feedback.FoundFeedbackConfig
@@ -194,8 +198,7 @@ private fun CameraPreviewContent(
     var cameraStatus by remember { mutableStateOf<CameraStatus>(CameraStatus.Initializing) }
     var latestFrame by remember { mutableStateOf<FrameMetadata?>(null) }
     var analysisResolutionInfo by remember { mutableStateOf<AnalysisResolutionInfo?>(null) }
-    var debugFrameCounters by remember { mutableStateOf<FrameCounters?>(null) }
-    var recentOcrRate by remember { mutableStateOf<Double?>(null) }
+    var adaptiveResolutionInfo by remember { mutableStateOf<AdaptiveResolutionDebugInfo?>(null) }
     var latestOcrText by remember { mutableStateOf<String?>(null) }
     var latestOcrProcessingTimeMs by remember { mutableStateOf<Long?>(null) }
     var ocrProcessedCount by remember { mutableLongStateOf(0L) }
@@ -208,6 +211,7 @@ private fun CameraPreviewContent(
     var latestRawBoundingBox by remember { mutableStateOf<PreviewBoundingBox?>(null) }
     var displayedBoxFrameReceivedNanos by remember { mutableStateOf<Long?>(null) }
     var boxHoldUntilMillis by remember { mutableLongStateOf(0L) }
+    var lastCoordinateLogMillis by remember { mutableLongStateOf(0L) }
     val frameAnalyzer = remember {
         FrameAnalyzer(
             ocrEngine = ocrEngine,
@@ -215,6 +219,7 @@ private fun CameraPreviewContent(
             onFrameObserved = { metadata -> latestFrame = metadata },
             onOcrResult = { frameResult ->
                 val result = frameResult.ocrResult
+                cameraController.recordOcrProcessingTime(result.processingTimeMs)
                 ocrProcessedCount += 1
                 latestOcrProcessingTimeMs = result.processingTimeMs
                 val debugText = result.toDebugText()
@@ -247,6 +252,38 @@ private fun CameraPreviewContent(
                             previewHeight = view.height,
                         )
                         mappingFinishedNanos = SystemClock.elapsedRealtimeNanos()
+                        if (showDebugDetails) {
+                            val frame = frameResult.coordinates
+                            val logicalWidth = if (frame.rotationDegrees % 180 == 0) frame.width else frame.height
+                            val logicalHeight = if (frame.rotationDegrees % 180 == 0) frame.height else frame.width
+                            val coordinateDebugInfo = CoordinateDebugInfo(
+                                frameSequence = frameResult.timing.sequence,
+                                generation = frame.generation,
+                                imageSize = "${frame.width}×${frame.height}",
+                                rotationDegrees = frame.rotationDegrees,
+                                proxyCropRect = frame.proxyCropRect.toShortString(),
+                                mediaImageCropRect = frame.mediaImageCropRect.toShortString(),
+                                logicalSize = "${logicalWidth}×${logicalHeight}",
+                                matchedText = matchResult.matchedText.orEmpty(),
+                                rawRect = sourceBoundingBox.toShortString(),
+                                mappedRect = mappingResult.boundingBox?.toCoordinateString() ?: "unavailable",
+                                previewSize = "${view.width}×${view.height}",
+                                previewScaleType = view.scaleType.toString(),
+                                outputTransformReady = true,
+                                viewPortAspect = view.viewPort?.aspectRatio.toString(),
+                            )
+                            if (now - lastCoordinateLogMillis >= COORDINATE_LOG_INTERVAL_MILLIS) {
+                                lastCoordinateLogMillis = now
+                                val finalMatrix = Matrix().also { matrix ->
+                                    CoordinateTransform(frameResult.sourceTransform, targetTransform)
+                                        .transform(matrix)
+                                }
+                                Log.d(
+                                    COORDINATE_LOG_TAG,
+                                    "${coordinateDebugInfo} finalMatrix=$finalMatrix",
+                                )
+                            }
+                        }
                         mappingResult.boundingBox?.let { box ->
                             latestRawBoundingBox = box
                             displayedBoundingBox = if (smoothingEnabled) {
@@ -295,29 +332,6 @@ private fun CameraPreviewContent(
                 ocrErrorMessage = exception.message ?: "Unknown OCR error"
             },
         )
-    }
-
-    LaunchedEffect(frameAnalyzer, showDebugDetails) {
-        if (!showDebugDetails) return@LaunchedEffect
-        val samples = ArrayDeque<Pair<Long, Long>>()
-        while (true) {
-            delay(1_000L)
-            val now = SystemClock.elapsedRealtime()
-            val counters = frameAnalyzer.countersSnapshot()
-            debugFrameCounters = counters
-            samples.addLast(now to (counters.succeeded + counters.failed))
-            while (samples.size > 2 && now - samples.first().first > 5_000L) {
-                samples.removeFirst()
-            }
-            if (samples.size >= 2) {
-                val oldest = samples.first()
-                val elapsedMs = now - oldest.first
-                if (elapsedMs > 0L) {
-                    recentOcrRate = (counters.succeeded + counters.failed - oldest.second) *
-                        1_000.0 / elapsedMs
-                }
-            }
-        }
     }
 
     LaunchedEffect(frameAnalyzer, benchmarkRecorder, showBenchmarkControls) {
@@ -405,6 +419,19 @@ private fun CameraPreviewContent(
                     analyzer = frameAnalyzer,
                     onStatusChanged = { cameraStatus = it },
                     onAnalysisResolution = { analysisResolutionInfo = it },
+                    onAdaptiveInfo = { adaptiveResolutionInfo = it },
+                    onResolutionChanging = {
+                        boundingBoxStabilizer.reset()
+                        displayedBoundingBox = null
+                        latestRawBoundingBox = null
+                        displayedBoxFrameReceivedNanos = null
+                        boxHoldUntilMillis = 0L
+                        displayedMatchResult = null
+                        matchedOcrText = null
+                        matchHoldUntilMillis = 0L
+                        latestFrame = null
+                        latestOcrText = null
+                    },
                 )
             }
             onDispose {
@@ -511,12 +538,20 @@ private fun CameraPreviewContent(
                     .padding(top = 80.dp, end = 12.dp),
             )
         }
+        if (showDebugDetails && adaptiveResolutionInfo != null) {
+            AdaptiveResolutionControls(
+                info = adaptiveResolutionInfo!!,
+                onSelect = cameraController::setResolutionMode,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 80.dp, start = 12.dp),
+            )
+        }
         CameraStatusOverlay(
             cameraStatus = cameraStatus,
             frameMetadata = latestFrame,
             analysisResolutionInfo = analysisResolutionInfo,
-            frameCounters = debugFrameCounters,
-            recentOcrRate = recentOcrRate,
+            adaptiveResolutionInfo = adaptiveResolutionInfo,
             latestOcrText = latestOcrText,
             latestOcrProcessingTimeMs = latestOcrProcessingTimeMs,
             ocrProcessedCount = ocrProcessedCount,
@@ -528,6 +563,40 @@ private fun CameraPreviewContent(
             showDebugDetails = showDebugDetails,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+    }
+}
+
+@Composable
+private fun AdaptiveResolutionControls(
+    info: AdaptiveResolutionDebugInfo,
+    onSelect: (AnalysisResolutionMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(modifier = modifier.testTag("adaptive_resolution_controls")) {
+        Box {
+            TextButton(onClick = { expanded = true }) {
+                Text(
+                    if (info.mode == AnalysisResolutionMode.Auto) "Resolution: AUTO ▾"
+                    else "Resolution: Force Tier ${info.tier} ▾",
+                )
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(text = { Text("AUTO") }, onClick = {
+                    expanded = false
+                    onSelect(AnalysisResolutionMode.Auto)
+                })
+                info.candidates.forEachIndexed { index, candidate ->
+                    DropdownMenuItem(
+                        text = { Text("Tier $index — ${candidate.width}×${candidate.height}") },
+                        onClick = {
+                            expanded = false
+                            onSelect(AnalysisResolutionMode.ForceTier(index))
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -632,8 +701,7 @@ private fun CameraStatusOverlay(
     cameraStatus: CameraStatus,
     frameMetadata: FrameMetadata?,
     analysisResolutionInfo: AnalysisResolutionInfo?,
-    frameCounters: FrameCounters?,
-    recentOcrRate: Double?,
+    adaptiveResolutionInfo: AdaptiveResolutionDebugInfo?,
     latestOcrText: String?,
     latestOcrProcessingTimeMs: Long?,
     ocrProcessedCount: Long,
@@ -724,10 +792,24 @@ private fun CameraStatusOverlay(
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
-            frameCounters?.let { counters ->
+            adaptiveResolutionInfo?.let { info ->
+                val performance = info.performance
                 Text(
-                    text = "OCR rate (~5s): ${recentOcrRate?.let { "%.1f".format(it) } ?: "—"}/s " +
-                        "· Busy: ${counters.skippedBusy} · Interval: ${counters.skippedInterval}",
+                    text = "Resolution: ${if (info.mode == AnalysisResolutionMode.Auto) "AUTO" else "FORCED"} " +
+                        "· Tier ${info.tier + 1}/${info.candidates.size} · ${info.state}",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    text = "OCR p50/p90: ${performance?.medianMs ?: "—"}/" +
+                        "${performance?.p90Ms ?: "—"} ms · Rate: " +
+                        "${performance?.let { "%.1f".format(it.ocrRate) } ?: "—"}/s",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    text = "Busy: ${performance?.let { "%.0f".format(it.busyRatio * 100) } ?: "—"}% " +
+                        "· Frames/OCR: ${performance?.framesReceived ?: "—"}/" +
+                        "${performance?.ocrProcessed ?: "—"} · Skip: " +
+                        "${performance?.intervalSkipped ?: "—"}",
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -792,6 +874,27 @@ private fun CameraStatusOverlay(
     }
 }
 
+private data class CoordinateDebugInfo(
+    val frameSequence: Long,
+    val generation: Long,
+    val imageSize: String,
+    val rotationDegrees: Int,
+    val proxyCropRect: String,
+    val mediaImageCropRect: String,
+    val logicalSize: String,
+    val matchedText: String,
+    val rawRect: String,
+    val mappedRect: String,
+    val previewSize: String,
+    val previewScaleType: String,
+    val outputTransformReady: Boolean,
+    val viewPortAspect: String,
+)
+
+private fun PreviewBoundingBox.toCoordinateString(): String =
+    "[${"%.1f".format(left)},${"%.1f".format(top)}," +
+        "${"%.1f".format(right)},${"%.1f".format(bottom)}]"
+
 private fun OcrResult.toDebugText(): String? = text
     .lineSequence()
     .map(String::trim)
@@ -803,6 +906,8 @@ private fun OcrResult.toDebugText(): String? = text
 
 private const val MAX_DEBUG_TEXT_LINES = 3
 private const val MAX_DEBUG_TEXT_LENGTH = 120
+private const val COORDINATE_LOG_TAG = "ParcelCoordinate"
+private const val COORDINATE_LOG_INTERVAL_MILLIS = 1_000L
 // Phase 6B 人工 A/B 已结束；默认隐藏，未来仅在明确回归时于 Debug Build 开启。
 private const val ENABLE_SMOOTHING_AB_CONTROL = false
 // Phase 8A 人工场景测试期间开启；仅 Debug Build 显示，Release 始终不显示。

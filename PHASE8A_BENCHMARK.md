@@ -119,4 +119,16 @@ NEGATIVE_BOUNDARY 三个独立负例的人工结果：`12432`、`24321`、`12432
 | Medium | A- | 识别较稳定；轻微红框跳动，正常使用距离可接受 | `99 / 0` |
 | Far | D | 经常漏检，Found 和红框消失；不能稳定依赖，Preview 主观卡顿 | `11 / 91` |
 
-**Failure Matrix：DISTANCE / Far。** 在本次设备和目标呈现条件下，可接受的测试范围包含 Near 与 Medium，而 Far 已跨过稳定识别边界。未量测距离或目标在画面中的像素尺寸，因此不能给出通用的厘米阈值，也不能推断所有设备都会出现同样边界。下一场景为 `SMALL_TEXT`；须建立独立 Segment，不与距离场景混合。
+**Failure Matrix：DISTANCE / Far。** 在本次设备和目标呈现条件下，可接受的测试范围包含 Near 与 Medium，而 Far 已跨过稳定识别边界。未量测距离或目标在画面中的像素尺寸，因此不能给出通用的厘米阈值，也不能推断所有设备都会出现同样边界。原计划下一场景为 `SMALL_TEXT`，现已暂停后续 Phase 8A Scenario。
+
+## Test 5 — SMALL_TEXT（后续人工补充）
+
+- 人工评价：约 **C-**。小字场景频繁漏检，Found 和目标红框会随检出失败消失；已影响寻找体验。
+- 来源：测试者在启动 Phase 8B 前提供的综合人工观察。未取得本项可核实的独立 Segment ID、字号/像素尺寸或性能摘要，因此不写入数值 Recall，也不与 `DISTANCE` Far 的 `11 / 91` 混用。
+- 状态：后续 Phase 8A Scenario 暂停；此结果作为 Phase 8B 的另一项 Failure Matrix 输入，不能单独证明低分辨率为唯一根因。
+
+## Phase 8B 后续对照（不覆盖 Phase 8A 原始结果）
+
+Phase 8B 在 Huawei P40 Pro 上使用 AUTO，实际稳定 Analysis 为 `3840×2160`。独立 Far Segment `150-DISTANCE-681868607568067` 持续 `35.3 s`，OCR `217` 次、约 `6.2/s`，Match/No-match `217/0`，Busy `0`、OCR failures `0`，OCR processing median `146 ms`、Publish Box Age median `148 ms`、Visible Box Age median `233 ms`；用户人工评价为 **A**。高分辨率中央目标的红框坐标回归也已人工通过。完整数据和适用边界见 [PHASE8B_HIGH_RESOLUTION.md](PHASE8B_HIGH_RESOLUTION.md)。
+
+用户确认两次 Far 的距离和屏幕字号大致相同，但未量化距离和目标像素尺寸，且测试时长不同。因此旧 `640×480` 的 `11/91`、`D` 与新 `3840×2160` 的 `217/0`、`A` 是同机相似使用条件下的强工程对照，不是严格受控实验；低 Analysis 分辨率可视为主要瓶颈之一，但不能宣称是唯一原因。Phase 8A 的 Small Text `C-` 尚未在 Phase 8B 完成正式复测，仍是后续真实场景回归项目。

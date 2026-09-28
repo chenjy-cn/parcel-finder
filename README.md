@@ -60,7 +60,9 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 6B：✅ Bounding Box Stabilization V1 完成
 - Phase 7：⏳ 寻找反馈与后续体验优化（Phase 7A 已完成）
 - Phase 7A：✅ Found Feedback UX V1 完成
-- Phase 8：⏳ Multi-target Search
+- Phase 8A：✅ Real-world Robustness Benchmark，发现远距离与小字的主要失败场景
+- Phase 8B：✅ Adaptive High Resolution OCR V1，华为 P40 Pro 远距离回归达到当前可用标准
+- Multi-target Search：⏳ 后续规划，尚未实现
 - Phase 9：⏳ Screenshot Import
 
 Phase 1 已完成以下内容：
@@ -171,6 +173,15 @@ Phase 7A 已完成 Found Feedback UX V1：
 - Camera 页面突出显示“正在寻找 2432”或“✅ 找到 2432”，保留红色 Bounding Box；OCR 时间、最近识别内容、帧数和匹配耗时仅在 Debug 构建中以较低视觉层级显示
 - Huawei P40 Pro 已完成 Test A–E 人工验证：首次命中、持续命中、短暂 OCR 波动、真正丢失后再次命中，以及 `2432` → `12432` 负例均通过；Found Visual 与红框工作正常
 - 没有加入 Direction Arrow：现有 Bounding Box 已承担目标位置指示；不同 Android 设备的震动体验尚未逐一验证
+
+Phase 8A / 8B 真实场景与分辨率验证：
+
+- Phase 8A 在 Huawei P40 Pro 的旧 `640×480` ImageAnalysis 下记录：Near `A`、Medium `A-`、Far `D`；Far 独立测试 OCR Match/No-match 为 `11/91`，Small Text 人工约 `C-`（没有可核实的独立 Segment 数值）。原始证据及限制见 [PHASE8A_BENCHMARK.md](PHASE8A_BENCHMARK.md)。
+- Phase 8B 使用 `AUTO` 自适应 Analysis 分辨率：从当前 Camera 实际连续 YUV 输出动态生成候选，优先尝试较高实用分辨率；Preview + Analysis 绑定失败时安全回退，运行持续过载时通过连续窗口、cooldown 逐级降档，同一 Search Session 不自动频繁升级。Last Known Good 仅是下次启动提示，每次仍核对真实设备能力，新 Session 可重新评估。
+- P40 Pro 的 `4096×3072` 与当前 Preview + Analysis 组合无法绑定，安全回退到 `3840×2160` 并稳定运行。Debug 可 Force Tier 并查看请求/实际分辨率、OCR p50/p90、速率和 Busy；Release 只用 AUTO，不显示 23 个 Tier 的选择 UI。
+- 高分辨率坐标回归通过协调 Preview 与 Analysis 的实际流宽高比修复；`3840×2160`、rotation `90°` 的红框已在真机中央位置人工确认落在目标区域。继续使用 CameraX 官方 `CoordinateTransform`，没有固定 offset 或 padding。部分 Tier 已快速人工检查，未逐档 Benchmark 全部 23 个 Tier。
+- Phase 8B AUTO Far 独立 Segment 约 `35.3 s`、OCR `217` 次、约 `6.2/s`，Match/No-match `217/0`、Busy `0`、失败 `0`、OCR processing median `146 ms`、Publish Box Age median `148 ms`、Visible Box Age median `233 ms`，人工等级 `A`。相比旧 Far `D`，是同机相似实际条件下明显改善的工程证据；距离和目标像素尺寸未精确量测，两轮时长不同，不是严格实验室对照。详细记录见 [PHASE8B_HIGH_RESOLUTION.md](PHASE8B_HIGH_RESOLUTION.md)。
+- 保持 OCR interval `150 ms`、CameraX `KEEP_ONLY_LATEST` 和 AtomicBoolean 单 OCR Task。较高分辨率允许 OCR 耗时增加，以可接受 Preview 与远距离识别为先；不能宣称分辨率是唯一瓶颈、`3840×2160` 适用于所有设备，或所有 Small Text 问题已解决。Small Text 保留为后续真实场景回归，暂不实现 Multi-scale/Tiled OCR。
 
 Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 

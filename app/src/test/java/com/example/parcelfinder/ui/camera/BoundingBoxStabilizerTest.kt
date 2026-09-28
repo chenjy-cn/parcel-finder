@@ -81,6 +81,16 @@ class BoundingBoxStabilizerTest {
     }
 
     @Test
+    fun resolutionRebindResetDoesNotSmoothAgainstOldCoordinateSpace() {
+        stabilizer.update(box(0f), 0L, "2432")
+        // CameraController 的 onResolutionChanging 回调执行同一 reset。
+        stabilizer.reset()
+        val firstBoxAtNewResolution = box(5f)
+
+        assertEquals(firstBoxAtNewResolution, stabilizer.update(firstBoxAtNewResolution, 150L, "2432"))
+    }
+
+    @Test
     fun invalidInputNeverCreatesInvalidOutput() {
         stabilizer.update(box(0f), 0L, "2432")
         assertNull(stabilizer.update(PreviewBoundingBox(Float.NaN, 0f, 100f, 50f), 150L, "2432"))

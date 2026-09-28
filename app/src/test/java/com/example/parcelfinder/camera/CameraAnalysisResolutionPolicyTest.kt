@@ -41,4 +41,26 @@ class CameraAnalysisResolutionPolicyTest {
         assertEquals(emptyList<AnalysisDimensions>(), CameraAnalysisResolutionPolicy.orderedDimensions(sizes))
         assertNull(CameraAnalysisResolutionPolicy.requestedDimensions(sizes))
     }
+
+    @Test
+    fun analysisAndPreviewMustUseMatchingStreamAspect() {
+        assertEquals(
+            true,
+            CameraAnalysisResolutionPolicy.hasMatchingStreamAspect(
+                AnalysisDimensions(3840, 2160), AnalysisDimensions(1920, 1080),
+            ),
+        )
+        assertEquals(
+            false,
+            CameraAnalysisResolutionPolicy.hasMatchingStreamAspect(
+                AnalysisDimensions(3840, 2160), AnalysisDimensions(1440, 1080),
+            ),
+        )
+        assertEquals(
+            true,
+            CameraAnalysisResolutionPolicy.hasMatchingStreamAspect(
+                AnalysisDimensions(3264, 2448), AnalysisDimensions(1440, 1080),
+            ),
+        )
+    }
 }

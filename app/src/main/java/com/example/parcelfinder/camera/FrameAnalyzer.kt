@@ -1,5 +1,6 @@
 package com.example.parcelfinder.camera
 
+import android.graphics.Rect
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
@@ -13,7 +14,6 @@ import com.example.parcelfinder.ocr.OcrEngine
 import com.example.parcelfinder.ocr.OcrInput
 import com.example.parcelfinder.ocr.OcrResult
 import java.util.concurrent.Executor
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 data class FrameMetadata(
@@ -31,6 +31,16 @@ data class OcrFrameTiming(
     val ocrFinishedElapsedNanos: Long,
 )
 
+/** Captured with the ImageProxy so an asynchronous OCR result cannot be diagnosed using a later frame. */
+data class OcrFrameCoordinates(
+    val width: Int,
+    val height: Int,
+    val rotationDegrees: Int,
+    val proxyCropRect: Rect,
+    val mediaImageCropRect: Rect,
+    val generation: Long,
+)
+
 data class FrameCounters(
     val received: Long,
     val started: Long,
@@ -46,6 +56,7 @@ data class OcrFrameResult(
     val ocrResult: OcrResult,
     val sourceTransform: OutputTransform,
     val timing: OcrFrameTiming,
+    val coordinates: OcrFrameCoordinates,
 )
 
 @OptIn(markerClass = [TransformExperimental::class])
@@ -57,7 +68,8 @@ class FrameAnalyzer(
     private val onOcrError: (Throwable) -> Unit,
 ) : ImageAnalysis.Analyzer {
     private val frameSequence = AtomicLong(0)
-    private val isOcrProcessing = AtomicBoolean(false)
+    private val resultEpoch = ResolutionResultEpoch()
+    private val ocrTaskGate = SingleOcrTaskGate()
     private val ocrStartedCount = AtomicLong(0)
     private val ocrSucceededCount = AtomicLong(0)
     private val ocrFailedCount = AtomicLong(0)
@@ -85,14 +97,20 @@ class FrameAnalyzer(
         missingImage = missingImageCount.get(),
     )
 
+    /** Rebind 后旧尺寸的异步 OCR 结果不可再发布到新的 Preview 坐标系。 */
+    fun invalidatePendingResults() {
+        resultEpoch.invalidate()
+    }
+
     @ExperimentalGetImage
     override fun analyze(image: ImageProxy) {
         val sequence = frameSequence.incrementAndGet()
+        val frameGeneration = resultEpoch.current()
         val frameReceivedElapsedNanos = SystemClock.elapsedRealtimeNanos()
         val nowMillis = frameReceivedElapsedNanos / NANOS_PER_MILLISECOND
         reportFrameMetadataIfNeeded(image, sequence, nowMillis)
 
-        if (isOcrProcessing.get()) {
+        if (ocrTaskGate.isBusy()) {
             skippedBusyCount.incrementAndGet()
             image.close()
             return
@@ -102,7 +120,7 @@ class FrameAnalyzer(
             image.close()
             return
         }
-        if (!isOcrProcessing.compareAndSet(false, true)) {
+        if (!ocrTaskGate.tryBegin()) {
             skippedBusyCount.incrementAndGet()
             image.close()
             return
@@ -111,7 +129,7 @@ class FrameAnalyzer(
         val mediaImage = image.image
         if (mediaImage == null) {
             missingImageCount.incrementAndGet()
-            isOcrProcessing.set(false)
+            ocrTaskGate.end()
             image.close()
             return
         }
@@ -123,6 +141,14 @@ class FrameAnalyzer(
         try {
             val sourceTransform = imageProxyTransformFactory.getOutputTransform(image)
             val rotationDegrees = image.imageInfo.rotationDegrees
+            val coordinates = OcrFrameCoordinates(
+                width = image.width,
+                height = image.height,
+                rotationDegrees = rotationDegrees,
+                proxyCropRect = Rect(image.cropRect),
+                mediaImageCropRect = Rect(mediaImage.cropRect),
+                generation = frameGeneration,
+            )
             ocrEngine.process(
                 OcrInput.CameraFrame(
                     image = mediaImage,
@@ -139,6 +165,7 @@ class FrameAnalyzer(
                 )
                 try {
                     resultExecutor.execute {
+                        if (!resultEpoch.isCurrent(frameGeneration)) return@execute
                         result.fold(
                             onSuccess = { ocrResult ->
                                 ocrSucceededCount.incrementAndGet()
@@ -148,6 +175,7 @@ class FrameAnalyzer(
                                         ocrResult = ocrResult,
                                         sourceTransform = sourceTransform,
                                         timing = timing,
+                                        coordinates = coordinates,
                                     ),
                                 )
                             },
@@ -161,15 +189,17 @@ class FrameAnalyzer(
                 } finally {
                     // ML Kit 异步读取 MediaImage，必须等任务完成后再释放对应 ImageProxy。
                     image.close()
-                    isOcrProcessing.set(false)
+                    ocrTaskGate.end()
                 }
             }
         } catch (exception: Exception) {
             ocrFailedCount.incrementAndGet()
             Log.e(TAG, "提交 Camera Frame 到 OCR 引擎失败", exception)
-            resultExecutor.execute { onOcrError(exception) }
+            resultExecutor.execute {
+                if (resultEpoch.isCurrent(frameGeneration)) onOcrError(exception)
+            }
             image.close()
-            isOcrProcessing.set(false)
+            ocrTaskGate.end()
         }
     }
 
