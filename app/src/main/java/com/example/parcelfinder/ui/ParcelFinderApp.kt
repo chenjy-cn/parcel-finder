@@ -12,17 +12,20 @@ fun ParcelFinderApp(
     when (parcelFinderViewModel.destination) {
         ParcelFinderDestination.HOME -> HomeScreen(
             pickupCode = parcelFinderViewModel.pickupCode,
+            targets = parcelFinderViewModel.targets,
             onPickupCodeChange = parcelFinderViewModel::updatePickupCode,
+            onAddTarget = parcelFinderViewModel::addTarget,
+            onRemoveTarget = parcelFinderViewModel::removeTarget,
             onStartSearching = parcelFinderViewModel::startSearching,
         )
 
         ParcelFinderDestination.SEARCH -> CameraScreen(
-            pickupCode = parcelFinderViewModel.pickupCode,
+            targets = parcelFinderViewModel.targets,
+            targetStates = parcelFinderViewModel.targetStates,
             ocrEngineFactory = { MlKitOcrEngine() },
             permissionRequestAlreadyMade = parcelFinderViewModel.cameraPermissionRequested,
             onPermissionRequestStarted = parcelFinderViewModel::markCameraPermissionRequested,
-            onTargetMatched = parcelFinderViewModel::onTargetMatched,
-            onTargetNotMatched = parcelFinderViewModel::onTargetNotMatched,
+            onFrameMatches = parcelFinderViewModel::onFrameMatches,
             onBack = parcelFinderViewModel::endSearching,
         )
     }

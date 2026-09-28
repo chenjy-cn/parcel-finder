@@ -2,17 +2,21 @@ package com.example.parcelfinder.ui.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,34 +33,59 @@ import androidx.compose.ui.unit.dp
 import com.example.parcelfinder.R
 import com.example.parcelfinder.domain.pickup.PickupCodeError
 import com.example.parcelfinder.domain.pickup.PickupCodeRules
+import com.example.parcelfinder.domain.pickup.SearchTarget
+import com.example.parcelfinder.domain.pickup.SearchTargetList
+import com.example.parcelfinder.domain.pickup.TargetAddResult
 
 @Composable
 fun HomeScreen(
     pickupCode: String,
+    targets: List<SearchTarget>,
     onPickupCodeChange: (String) -> Unit,
-    onStartSearching: () -> Unit,
+    onAddTarget: () -> TargetAddResult,
+    onRemoveTarget: (String) -> Unit,
+    onStartSearching: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     var showValidation by remember { mutableStateOf(false) }
+    var listMessage by remember { mutableStateOf<String?>(null) }
     val validation = PickupCodeRules.validate(pickupCode)
     val focusManager = LocalFocusManager.current
 
     fun startSearching() {
         showValidation = true
-        if (validation.isValid) {
+        if (onStartSearching()) {
             focusManager.clearFocus()
-            onStartSearching()
+            listMessage = null
+        } else if (targets.isEmpty() && pickupCode.isBlank()) {
+            listMessage = "请先添加取件码"
+        }
+    }
+
+    fun addTarget() {
+        showValidation = true
+        listMessage = when (onAddTarget()) {
+            TargetAddResult.ADDED -> null
+            TargetAddResult.EMPTY -> "请输入取件码"
+            TargetAddResult.INVALID -> "只支持数字和普通连字符"
+            TargetAddResult.DUPLICATE -> "该取件码已添加"
+            TargetAddResult.LIMIT_REACHED -> "最多添加 ${SearchTargetList.MAX_TARGETS} 个目标"
         }
     }
 
     Scaffold(modifier = modifier) { contentPadding ->
         HomeContent(
             pickupCode = pickupCode,
+            targets = targets,
             onPickupCodeChange = {
                 onPickupCodeChange(it)
                 if (showValidation) showValidation = false
+                listMessage = null
             },
-            error = validation.error.takeIf { showValidation },
+            error = validation.error.takeIf { showValidation && pickupCode.isNotBlank() },
+            listMessage = listMessage,
+            onAddTarget = ::addTarget,
+            onRemoveTarget = onRemoveTarget,
             onStartSearching = ::startSearching,
             contentPadding = contentPadding,
         )
@@ -66,8 +95,12 @@ fun HomeScreen(
 @Composable
 private fun HomeContent(
     pickupCode: String,
+    targets: List<SearchTarget>,
     onPickupCodeChange: (String) -> Unit,
     error: PickupCodeError?,
+    listMessage: String?,
+    onAddTarget: () -> Unit,
+    onRemoveTarget: (String) -> Unit,
     onStartSearching: () -> Unit,
     contentPadding: PaddingValues,
 ) {
@@ -75,6 +108,7 @@ private fun HomeContent(
         modifier = Modifier
             .fillMaxSize()
             .padding(contentPadding)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -123,6 +157,21 @@ private fun HomeContent(
                     imeAction = ImeAction.Done,
                 ),
             )
+            Button(onClick = onAddTarget, modifier = Modifier.fillMaxWidth().testTag("add_target")) {
+                Text("添加目标")
+            }
+            if (targets.isNotEmpty()) {
+                Text("目标列表 (${targets.size}/${SearchTargetList.MAX_TARGETS})")
+                targets.forEach { target ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(target.code, modifier = Modifier.weight(1f).testTag("target_${target.id}"))
+                        TextButton(onClick = { onRemoveTarget(target.id) }) { Text("删除") }
+                    }
+                }
+            }
+            if (listMessage != null) {
+                Text(listMessage, color = MaterialTheme.colorScheme.error)
+            }
             Button(
                 onClick = onStartSearching,
                 modifier = Modifier.fillMaxWidth(),

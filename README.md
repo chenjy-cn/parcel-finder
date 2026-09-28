@@ -62,8 +62,8 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 7A：✅ Found Feedback UX V1 完成
 - Phase 8A：✅ Real-world Robustness Benchmark，发现远距离与小字的主要失败场景
 - Phase 8B：✅ Adaptive High Resolution OCR V1，华为 P40 Pro 远距离回归达到当前可用标准
-- Multi-target Search：⏳ 后续规划，尚未实现
-- Phase 9：⏳ Screenshot Import
+- Phase 9A：✅ Multi-target Search V1，Huawei P40 Pro 人工 Test A–H 全部通过
+- Screenshot Import：⏳ 后续规划，尚未实现
 
 Phase 1 已完成以下内容：
 
@@ -183,6 +183,14 @@ Phase 8A / 8B 真实场景与分辨率验证：
 - Phase 8B AUTO Far 独立 Segment 约 `35.3 s`、OCR `217` 次、约 `6.2/s`，Match/No-match `217/0`、Busy `0`、失败 `0`、OCR processing median `146 ms`、Publish Box Age median `148 ms`、Visible Box Age median `233 ms`，人工等级 `A`。相比旧 Far `D`，是同机相似实际条件下明显改善的工程证据；距离和目标像素尺寸未精确量测，两轮时长不同，不是严格实验室对照。详细记录见 [PHASE8B_HIGH_RESOLUTION.md](PHASE8B_HIGH_RESOLUTION.md)。
 - 保持 OCR interval `150 ms`、CameraX `KEEP_ONLY_LATEST` 和 AtomicBoolean 单 OCR Task。较高分辨率允许 OCR 耗时增加，以可接受 Preview 与远距离识别为先；不能宣称分辨率是唯一瓶颈、`3840×2160` 适用于所有设备，或所有 Small Text 问题已解决。Small Text 保留为后续真实场景回归，暂不实现 Multi-scale/Tiled OCR。
 
+Phase 9A 已完成 Multi-target Search V1：
+
+- Home 可逐个添加、删除取件码，最多 `20` 个目标；复用原有数字／连字符校验、去除前后空格，规范化后相同的目标不能重复加入。Back 结束本次搜索，但保留目标列表供编辑与再次搜索；单目标仍是同一流程的 `N=1` 特例。
+- 每个 Camera Frame 仍只运行一次 Bundled ML Kit OCR；Matcher 对同一个 OCR Result 与目标集合做轻量比较，可返回 `0..N` 个命中，并保留每个命中自身的 OCR Element Bounding Box。各目标分别经过原 CameraX `CoordinateTransform` 映射；每个目标具有独立的 Stabilizer、`400 ms` Box Hold、`800 ms` Found Hold 与 FOUND／SEARCHING 状态。
+- 每个目标首次 FOUND 可触发一次 `45 ms` 震动；同一 Frame 多个目标同时首次 FOUND 时合并为一次物理震动请求。Camera 页显示各目标状态、多目标红框以及全部找到状态。目标列表及 Found 状态由 SavedStateHandle 保存；Camera/OCR Runtime 和旧坐标框不会持久化，rebind 后旧结果失效。
+- Huawei P40 Pro 人工 Test A、B、C、D、E、F1、F2、G、H 均报告 **PASS**，总体人工等级 **A**；覆盖单目标兼容、双／三目标顺序与同时识别、边界负例、完整取件码、Back 后列表保留及删除、重复目标拒绝。单目标持续约 10 秒时仍有极轻微红框 jitter，测试者认为可接受。逐项记录见 [PHASE9A_TEST_RESULTS.md](PHASE9A_TEST_RESULTS.md)。
+- 这些结果证明了少量目标下的架构与基础真机行为；**尚未**对 `20` 目标加大量货架标签进行正式满载性能验证。大目标集合与 Dense OCR Scene 留待后续独立 Stress Benchmark，不据此宣称最终性能。
+
 Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
 当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，当前已实现基础目标匹配、红色 Bounding Box 与轻量 Adaptive Smoothing V1；箭头和更复杂的 Tracking 尚未实现。
@@ -285,7 +293,7 @@ docs: 更新中文项目说明
 未来可能加入：
 
 - Screenshot OCR
-- Multi-target Search
+- Multi-target Dense Shelf / Stress Benchmark
 - Notification Listener
 - PaddleOCR / PP-OCR
 - 自建快递图片 Dataset

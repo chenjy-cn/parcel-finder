@@ -1,6 +1,8 @@
 package com.example.parcelfinder.ui
 
 import androidx.lifecycle.SavedStateHandle
+import com.example.parcelfinder.domain.feedback.FoundFeedbackState
+import com.example.parcelfinder.domain.pickup.TargetAddResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,7 +19,7 @@ class ParcelFinderViewModelFeedbackTest {
 
         val restoredViewModel = ParcelFinderViewModel(savedState)
         assertEquals(ParcelFinderDestination.SEARCH, restoredViewModel.destination)
-        assertEquals("2432", restoredViewModel.pickupCode)
+        assertEquals("2432", restoredViewModel.targets.single().code)
         assertFalse(restoredViewModel.onTargetMatched(1_100L))
     }
 
@@ -31,5 +33,44 @@ class ParcelFinderViewModelFeedbackTest {
         assertEquals(ParcelFinderDestination.HOME, viewModel.destination)
         viewModel.startSearching()
         assertTrue(viewModel.onTargetMatched(1_100L))
+    }
+
+    @Test
+    fun targetListAndPerTargetFoundStateSurviveRecreation() {
+        val handle = SavedStateHandle()
+        val first = ParcelFinderViewModel(handle)
+        first.updatePickupCode("2432")
+        assertEquals(TargetAddResult.ADDED, first.addTarget())
+        first.updatePickupCode("5821")
+        assertEquals(TargetAddResult.ADDED, first.addTarget())
+        assertTrue(first.startSearching())
+        assertTrue(first.onFrameMatches(setOf("2432"), 1_000L))
+
+        val restored = ParcelFinderViewModel(handle)
+        assertEquals(ParcelFinderDestination.SEARCH, restored.destination)
+        assertEquals(listOf("2432", "5821"), restored.targets.map { it.code })
+        assertEquals(FoundFeedbackState.FOUND, restored.targetStates["2432"])
+        assertEquals(FoundFeedbackState.SEARCHING, restored.targetStates["5821"])
+        assertFalse(restored.onFrameMatches(setOf("2432"), 1_100L))
+        assertTrue(restored.onFrameMatches(setOf("2432", "5821"), 1_200L))
+        assertTrue(restored.targetStates.values.all { it == FoundFeedbackState.FOUND })
+
+        restored.endSearching()
+        assertEquals(ParcelFinderDestination.HOME, restored.destination)
+        assertEquals(listOf("2432", "5821"), restored.targets.map { it.code })
+        restored.removeTarget("5821")
+        assertEquals(listOf("2432"), restored.targets.map { it.code })
+    }
+
+    @Test
+    fun duplicateAndInvalidCodesAreNotAdded() {
+        val viewModel = ParcelFinderViewModel(SavedStateHandle())
+        viewModel.updatePickupCode("2432")
+        assertEquals(TargetAddResult.ADDED, viewModel.addTarget())
+        viewModel.updatePickupCode(" 2432 ")
+        assertEquals(TargetAddResult.DUPLICATE, viewModel.addTarget())
+        viewModel.updatePickupCode("abc")
+        assertEquals(TargetAddResult.INVALID, viewModel.addTarget())
+        assertEquals(1, viewModel.targets.size)
     }
 }

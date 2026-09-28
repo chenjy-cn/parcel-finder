@@ -33,4 +33,22 @@ fun BoundingBoxOverlay(
     }
 }
 
+/** 同一层 Canvas 绘制全部目标框；单目标是 boxes.size == 1 的特例。 */
+@Composable
+fun MultiTargetBoundingBoxOverlay(
+    boxes: List<PreviewBoundingBox>,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.fillMaxSize().testTag("target_bounding_box_overlay")) {
+        boxes.forEach { box ->
+            drawRect(
+                color = Color.Red,
+                topLeft = Offset(box.left, box.top),
+                size = Size(box.width, box.height),
+                style = Stroke(width = BOX_STROKE_WIDTH.toPx()),
+            )
+        }
+    }
+}
+
 private val BOX_STROKE_WIDTH = 4.dp

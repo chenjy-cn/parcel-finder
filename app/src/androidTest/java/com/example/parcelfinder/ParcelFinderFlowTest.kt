@@ -65,6 +65,24 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithTag("camera_preview").assertIsDisplayed()
     }
 
+    @Test
+    fun multipleTargetsRemainOnCameraAfterRecreationAndBackToEditor() {
+        composeRule.onNodeWithTag("pickup_code_input").performTextInput("2432")
+        composeRule.onNodeWithTag("add_target").performClick()
+        composeRule.onNodeWithTag("pickup_code_input").performTextInput("5821")
+        composeRule.onNodeWithTag("add_target").performClick()
+        composeRule.onNodeWithText("Start Searching").performClick()
+        composeRule.onNodeWithTag("target_state_2432").assertIsDisplayed()
+        composeRule.onNodeWithTag("target_state_5821").assertIsDisplayed()
+
+        composeRule.activityRule.scenario.recreate()
+        composeRule.onNodeWithTag("target_state_2432").assertIsDisplayed()
+        composeRule.onNodeWithTag("target_state_5821").assertIsDisplayed()
+        composeRule.onNodeWithText("Back").performClick()
+        composeRule.onNodeWithTag("target_2432").assertIsDisplayed()
+        composeRule.onNodeWithTag("target_5821").assertIsDisplayed()
+    }
+
     private fun waitForCameraFrame(previousFrameText: String? = null): String {
         var currentFrameText = ""
         composeRule.waitUntil(timeoutMillis = 15_000) {

@@ -12,6 +12,11 @@ data class PickupCodeMatchResult(
     val matchingProcessingTimeNanos: Long,
 )
 
+data class MultiTargetMatchResult(
+    val matches: List<PickupCodeMatchResult>,
+    val matchingProcessingTimeNanos: Long,
+)
+
 enum class PickupCodeMatchType {
     EXACT_TEXT,
     NORMALIZED_FULL_CODE,
@@ -26,28 +31,36 @@ enum class PickupCodeMatchType {
  */
 class PickupCodeMatcher {
     fun match(targetCode: String, ocrResult: OcrResult): PickupCodeMatchResult {
+        val batch = matchAll(listOf(targetCode), ocrResult)
+        return batch.matches.firstOrNull() ?: PickupCodeMatchResult(
+            isMatch = false,
+            targetCode = PickupCodeRules.normalize(targetCode),
+            matchingProcessingTimeNanos = batch.matchingProcessingTimeNanos,
+        )
+    }
+
+    /** 对一份 OCR 结果只规范化一次，再产生 0..N 个独立目标命中。 */
+    fun matchAll(targetCodes: List<String>, ocrResult: OcrResult): MultiTargetMatchResult {
         val startedAt = System.nanoTime()
-        val normalizedTarget = PickupCodeRules.normalize(targetCode)
         val normalizedOcrText = PickupCodeRules.normalize(ocrResult.text)
+        val normalizedElements = ocrResult.elements.map { it to PickupCodeRules.normalize(it.text) }
+        val matches = targetCodes.map(PickupCodeRules::normalize).distinct().mapNotNull { targetCode ->
+            matchOne(targetCode, normalizedOcrText, normalizedElements, startedAt)
+        }
+        return MultiTargetMatchResult(matches, System.nanoTime() - startedAt)
+    }
+
+    private fun matchOne(
+        normalizedTarget: String,
+        normalizedOcrText: String,
+        normalizedElements: List<Pair<com.example.parcelfinder.ocr.OcrTextElement, String>>,
+        startedAt: Long,
+    ): PickupCodeMatchResult? {
         val targetIsMatchable = TARGET_PATTERN.matches(normalizedTarget)
-        val textMatch = if (targetIsMatchable) {
-            targetRegex(normalizedTarget).find(normalizedOcrText)
-        } else {
-            null
-        }
-
-        if (textMatch == null) {
-            return noMatch(
-                targetCode = normalizedTarget,
-                startedAt = startedAt,
-            )
-        }
-
-        val matchingElement = ocrResult.elements.firstOrNull { element ->
-            targetRegex(normalizedTarget).containsMatchIn(
-                PickupCodeRules.normalize(element.text),
-            )
-        }
+        if (!targetIsMatchable) return null
+        val regex = targetRegex(normalizedTarget)
+        val textMatch = regex.find(normalizedOcrText) ?: return null
+        val matchingElement = normalizedElements.firstOrNull { (_, text) -> regex.containsMatchIn(text) }?.first
         val matchType = when {
             normalizedOcrText == normalizedTarget -> PickupCodeMatchType.EXACT_TEXT
             HYPHEN in normalizedTarget -> PickupCodeMatchType.NORMALIZED_FULL_CODE
@@ -63,15 +76,6 @@ class PickupCodeMatcher {
             matchingProcessingTimeNanos = System.nanoTime() - startedAt,
         )
     }
-
-    private fun noMatch(
-        targetCode: String,
-        startedAt: Long,
-    ): PickupCodeMatchResult = PickupCodeMatchResult(
-        isMatch = false,
-        targetCode = targetCode,
-        matchingProcessingTimeNanos = System.nanoTime() - startedAt,
-    )
 
     private fun targetRegex(normalizedTarget: String): Regex = Regex(
         pattern = "(?<!\\d)${Regex.escape(normalizedTarget)}(?!\\d)",
