@@ -63,6 +63,7 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 8A：✅ Real-world Robustness Benchmark，发现远距离与小字的主要失败场景
 - Phase 8B：✅ Adaptive High Resolution OCR V1，华为 P40 Pro 远距离回归达到当前可用标准
 - Phase 9A：✅ Multi-target Search V1，Huawei P40 Pro 人工 Test A–H 全部通过
+- Phase 10A：✅ Dense Shelf / Multi-target Stress Benchmark V1，Huawei P40 Pro 人工 A/B/C/C2/D 已完成
 - Screenshot Import：⏳ 后续规划，尚未实现
 
 Phase 1 已完成以下内容：
@@ -189,11 +190,18 @@ Phase 9A 已完成 Multi-target Search V1：
 - 每个 Camera Frame 仍只运行一次 Bundled ML Kit OCR；Matcher 对同一个 OCR Result 与目标集合做轻量比较，可返回 `0..N` 个命中，并保留每个命中自身的 OCR Element Bounding Box。各目标分别经过原 CameraX `CoordinateTransform` 映射；每个目标具有独立的 Stabilizer、`400 ms` Box Hold、`800 ms` Found Hold 与 FOUND／SEARCHING 状态。
 - 每个目标首次 FOUND 可触发一次 `45 ms` 震动；同一 Frame 多个目标同时首次 FOUND 时合并为一次物理震动请求。Camera 页显示各目标状态、多目标红框以及全部找到状态。目标列表及 Found 状态由 SavedStateHandle 保存；Camera/OCR Runtime 和旧坐标框不会持久化，rebind 后旧结果失效。
 - Huawei P40 Pro 人工 Test A、B、C、D、E、F1、F2、G、H 均报告 **PASS**，总体人工等级 **A**；覆盖单目标兼容、双／三目标顺序与同时识别、边界负例、完整取件码、Back 后列表保留及删除、重复目标拒绝。单目标持续约 10 秒时仍有极轻微红框 jitter，测试者认为可接受。逐项记录见 [PHASE9A_TEST_RESULTS.md](PHASE9A_TEST_RESULTS.md)。
-- 这些结果证明了少量目标下的架构与基础真机行为；**尚未**对 `20` 目标加大量货架标签进行正式满载性能验证。大目标集合与 Dense OCR Scene 留待后续独立 Stress Benchmark，不据此宣称最终性能。
+- 这些 Phase 9A 结果证明了少量目标下的架构与基础真机行为；后续 Phase 10A 才在 Huawei P40 Pro 上进行 `20` 目标／`50` 合成标签压力测试，不把 Phase 9A 结果本身当作满载证据。
+
+Phase 10A 已完成 Dense Shelf / Multi-target Stress Benchmark V1：
+
+- 使用固定、离线的合成货架标签 Fixture：A 为 `5` 目标／`15` 标签，B 为 `10` 目标／`30` 标签，C 为 `20` 目标／`50` 标签（其中两项采用完整取件码形式），D 为配置 `20` 目标但画面只显示 `30` 个干扰码。现有产品上限继续为 `MAX_TARGETS = 20`，每帧仍只执行一次 OCR。
+- Huawei P40 Pro 人工结论：A、B 均“整体表现良好、可接受”（用户未给正式等级）；Compact UI 的 5-target Smoke Test **PASS，等级 A**；C Static **A-**，C2 Moving **B**，D Negative Stress **A-**。在当前测试规模下未发现阻塞性问题，20-target Dense Moving 有可感知延迟，仍可完成寻找任务；不宣称完美实时或所有 Android 设备表现相同。
+- Camera Debug 页面默认只保留预览、红框、Found 数、紧凑 Benchmark 控制和一行 AUTO 状态；详细 OCR、Matcher、Resolution、Frames、Busy 等信息移到可展开的 Details 和数值 Logcat。Release 不显示 Benchmark/Details。PreviewView 仍全屏，CameraX `CoordinateTransform` 未修改。
+- 当前设备 Logcat 环形缓冲区未保留本轮 A/B/C/C2/D 的完整 `SEGMENT_STOP`；OCR rate、OCR／Matcher p50/p90、Busy、AUTO Tier、实际 Analysis 分辨率等**没有可靠数值，不能补写**。因此尚不能用本轮实测量化判断 20-target Matcher 与 OCR 哪个是主要耗时，也不以缺失数据为由调参。逐项证据限制见 [PHASE10A_BENCHMARK.md](PHASE10A_BENCHMARK.md)。
 
 Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
-当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Camera Preview 上方和下方使用独立 Overlay，当前已实现基础目标匹配、红色 Bounding Box 与轻量 Adaptive Smoothing V1；箭头和更复杂的 Tracking 尚未实现。
+当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Preview 保持全屏，顶部显示紧凑用户状态；Debug Details 仅在主动展开时覆盖底部。当前已实现基础目标匹配、红色 Bounding Box 与轻量 Adaptive Smoothing V1；箭头和更复杂的 Tracking 尚未实现。
 
 ## 项目结构
 
@@ -293,7 +301,7 @@ docs: 更新中文项目说明
 未来可能加入：
 
 - Screenshot OCR
-- Multi-target Dense Shelf / Stress Benchmark
+- Dense Shelf 性能回归与更多机型验证
 - Notification Listener
 - PaddleOCR / PP-OCR
 - 自建快递图片 Dataset

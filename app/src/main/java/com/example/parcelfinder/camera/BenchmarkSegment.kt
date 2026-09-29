@@ -19,7 +19,29 @@ enum class BenchmarkScenario {
     MULTI_LABEL,
     CLUTTER,
     REAL_PARCEL,
+    DENSE_A_5_TARGETS,
+    DENSE_B_10_TARGETS,
+    DENSE_C_20_TARGETS,
+    DENSE_D_NEGATIVE,
 }
+
+data class DenseShelfFixtureSpec(val expectedTargets: Int, val visibleLabels: Int)
+
+fun BenchmarkScenario.denseShelfSpec(): DenseShelfFixtureSpec? = when (this) {
+    BenchmarkScenario.DENSE_A_5_TARGETS -> DenseShelfFixtureSpec(5, 15)
+    BenchmarkScenario.DENSE_B_10_TARGETS -> DenseShelfFixtureSpec(10, 30)
+    BenchmarkScenario.DENSE_C_20_TARGETS -> DenseShelfFixtureSpec(20, 50)
+    BenchmarkScenario.DENSE_D_NEGATIVE -> DenseShelfFixtureSpec(20, 30)
+    else -> null
+}
+
+/** 只包含设备性能元数据；不包含 OCR 原文、目标码或相机图片。 */
+data class BenchmarkRuntimeInfo(
+    val resolutionMode: String = "UNKNOWN",
+    val tier: Int? = null,
+    val actualAnalysis: AnalysisDimensions? = null,
+    val cameraErrorEvents: Long = 0L,
+)
 
 /** 只保留当前人工测试段的样本；超过上限时明确标记截断，不会无限占用内存。 */
 class BenchmarkSegment(
@@ -30,6 +52,8 @@ class BenchmarkSegment(
     private val startingCounters: FrameCounters,
     val scenario: BenchmarkScenario = BenchmarkScenario.BASELINE,
     val target: String = "",
+    val targetCount: Int = 0,
+    val runtimeAtStart: BenchmarkRuntimeInfo = BenchmarkRuntimeInfo(),
 ) {
     private val detections = ArrayDeque<DetectionSample>()
     private val visibleBoxAges = ArrayDeque<Long>()
@@ -37,10 +61,17 @@ class BenchmarkSegment(
     private var noMatchCount = 0L
     private var droppedDetectionSamples = 0L
     private var droppedVisibleAgeSamples = 0L
+    private val foundTargetIndices = mutableSetOf<Int>()
+    private var currentRuntime = runtimeAtStart
+
+    fun updateRuntime(runtime: BenchmarkRuntimeInfo) {
+        currentRuntime = runtime
+    }
 
     fun record(sample: DetectionSample) {
         if (sample.frameReceivedElapsedNanos < startElapsedNanos) return
         if (sample.isMatch) matchCount++ else noMatchCount++
+        foundTargetIndices.addAll(sample.matchedTargetIndices.filter { it in 0 until targetCount })
         detections.addLast(sample)
         if (detections.size > MAX_DETECTION_SAMPLES) {
             detections.removeFirst()
@@ -80,6 +111,19 @@ class BenchmarkSegment(
             ocrFailures = failed,
             matchCount = matchCount,
             noMatchCount = noMatchCount,
+            targetCount = targetCount,
+            visibleLabelCount = scenario.denseShelfSpec()?.visibleLabels,
+            uniqueTargetsFound = foundTargetIndices.size,
+            matchingProcessingMicros = BenchmarkStatistics.from(
+                detections.mapNotNull { it.matchingProcessingTimeMicros },
+            ),
+            busyRatio = if (counters.received > startingCounters.received) {
+                (counters.skippedBusy - startingCounters.skippedBusy).coerceAtLeast(0L).toDouble() /
+                    (counters.received - startingCounters.received)
+            } else 0.0,
+            runtimeStart = runtimeAtStart,
+            runtimeEnd = currentRuntime,
+            cameraErrorEvents = (currentRuntime.cameraErrorEvents - runtimeAtStart.cameraErrorEvents).coerceAtLeast(0L),
             ocrProcessing = BenchmarkStatistics.from(detections.map { it.ocrProcessingTimeMs }),
             publishBoxAge = BenchmarkStatistics.from(detections.mapNotNull { it.boxAgeAtPublishMs }),
             visibleBoxAge = BenchmarkStatistics.from(visibleBoxAges.toList()),
@@ -112,6 +156,14 @@ data class BenchmarkSegmentSummary(
     val ocrFailures: Long,
     val matchCount: Long,
     val noMatchCount: Long,
+    val targetCount: Int,
+    val visibleLabelCount: Int?,
+    val uniqueTargetsFound: Int,
+    val matchingProcessingMicros: BenchmarkStatistics?,
+    val busyRatio: Double,
+    val runtimeStart: BenchmarkRuntimeInfo,
+    val runtimeEnd: BenchmarkRuntimeInfo,
+    val cameraErrorEvents: Long,
     val ocrProcessing: BenchmarkStatistics?,
     val publishBoxAge: BenchmarkStatistics?,
     val visibleBoxAge: BenchmarkStatistics?,
@@ -123,15 +175,22 @@ data class BenchmarkSegmentSummary(
             "durationSec=${durationSeconds.oneDecimal()} framesReceived=$framesReceived " +
             "ocrProcessed=$ocrProcessed ocrHz=${actualOcrRate.oneDecimal()} " +
             "intervalSkipped=$intervalSkipped busySkipped=$busySkipped failures=$ocrFailures " +
-            "match=$matchCount noMatch=$noMatchCount " +
+            "targetCount=$targetCount visibleLabels=${visibleLabelCount ?: "unknown"} " +
+            "matchFrames=$matchCount noMatchFrames=$noMatchCount uniqueTargets=$uniqueTargetsFound " +
+            "busyRatio=${(busyRatio * 100).oneDecimal()}% cameraErrors=$cameraErrorEvents " +
+            "resolutionStart=${runtimeStart.toLogString()} resolutionEnd=${runtimeEnd.toLogString()} " +
             "ocrMs=${ocrProcessing.toLogString()} " +
+            "matchingUs=${matchingProcessingMicros.toLogString()} " +
             "publishBoxAgeMs=${publishBoxAge.toLogString()} " +
             "visibleBoxAgeMs=${visibleBoxAge.toLogString()} " +
             "droppedDetection=$droppedDetectionSamples droppedVisibleAge=$droppedVisibleAgeSamples"
 }
 
 private fun BenchmarkStatistics?.toLogString(): String = this?.let {
-    "median=${it.median.oneDecimal()},avg=${it.average.oneDecimal()},min=${it.min},max=${it.max}"
+    "p50=${it.median.oneDecimal()},p90=${it.p90},avg=${it.average.oneDecimal()},min=${it.min},max=${it.max}"
 } ?: "none"
+
+private fun BenchmarkRuntimeInfo.toLogString(): String =
+    "$resolutionMode:${tier?.plus(1) ?: "unknown"}:${actualAnalysis?.let { "${it.width}x${it.height}" } ?: "unknown"}"
 
 private fun Double.oneDecimal(): String = String.format(Locale.US, "%.1f", this)

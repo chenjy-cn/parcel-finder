@@ -83,6 +83,62 @@ class BenchmarkSegmentTest {
         )
     }
 
+    @Test
+    fun denseShelfScenarioMetadataIsFixed() {
+        assertEquals(DenseShelfFixtureSpec(5, 15), BenchmarkScenario.DENSE_A_5_TARGETS.denseShelfSpec())
+        assertEquals(DenseShelfFixtureSpec(10, 30), BenchmarkScenario.DENSE_B_10_TARGETS.denseShelfSpec())
+        assertEquals(DenseShelfFixtureSpec(20, 50), BenchmarkScenario.DENSE_C_20_TARGETS.denseShelfSpec())
+        assertEquals(DenseShelfFixtureSpec(20, 30), BenchmarkScenario.DENSE_D_NEGATIVE.denseShelfSpec())
+    }
+
+    @Test
+    fun denseSegmentCountsUniqueTargetsAndMatchingTimeWithoutLoggingCodes() {
+        val startRuntime = BenchmarkRuntimeInfo("AUTO", 1, AnalysisDimensions(3840, 2160), 3)
+        val segment = BenchmarkSegment(
+            id = "dense-a", intervalMs = 150, type = BenchmarkTestType.STATIC,
+            startElapsedNanos = 1_000_000_000, startingCounters = counters(),
+            scenario = BenchmarkScenario.DENSE_A_5_TARGETS,
+            target = "private-test-target", targetCount = 5, runtimeAtStart = startRuntime,
+        )
+        segment.record(detection(1_100_000_000, 1_140_000_000, matched = true).copy(
+            matchingProcessingTimeNanos = 250_000,
+            matchedTargetIndices = setOf(0, 2),
+        ))
+        segment.record(detection(1_300_000_000, 1_350_000_000, matched = true).copy(
+            matchingProcessingTimeNanos = 450_000,
+            matchedTargetIndices = setOf(2, 4),
+        ))
+        segment.updateRuntime(startRuntime.copy(tier = 2, cameraErrorEvents = 5))
+        val summary = segment.summary(counters(received = 3, succeeded = 2), 2_000_000_000)
+        assertEquals(5, summary.targetCount)
+        assertEquals(15, summary.visibleLabelCount)
+        assertEquals(3, summary.uniqueTargetsFound)
+        assertEquals(350.0, summary.matchingProcessingMicros!!.median, 0.01)
+        assertEquals(450L, summary.matchingProcessingMicros!!.p90)
+        assertEquals(2L, summary.cameraErrorEvents)
+        assertEquals(2, summary.runtimeEnd.tier)
+        assertTrue(summary.toLogString().contains("uniqueTargets=3"))
+        assertFalse(summary.toLogString().contains("private-test-target"))
+    }
+
+    @Test
+    fun negativeFixtureHasNoFakeMatchesOrBoxAges() {
+        val segment = BenchmarkSegment(
+            id = "dense-d", intervalMs = 150, type = BenchmarkTestType.STATIC,
+            startElapsedNanos = 1_000_000_000, startingCounters = counters(),
+            scenario = BenchmarkScenario.DENSE_D_NEGATIVE, targetCount = 20,
+        )
+        segment.record(detection(1_100_000_000, 1_150_000_000, matched = false).copy(
+            matchingProcessingTimeNanos = 300_000,
+        ))
+        val summary = segment.summary(counters(received = 1, succeeded = 1), 2_000_000_000)
+        assertEquals(0, summary.uniqueTargetsFound)
+        assertEquals(0L, summary.matchCount)
+        assertEquals(1L, summary.noMatchCount)
+        assertNull(summary.publishBoxAge)
+        assertNull(summary.visibleBoxAge)
+    }
+
     private fun detection(
         frameReceived: Long,
         finished: Long,

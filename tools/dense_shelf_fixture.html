@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parcel Finder — Dense Shelf Fixture</title>
+  <style>
+    :root { --label-size: 44px; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fff; color: #111; font-family: Arial, Helvetica, sans-serif; }
+    header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 24px; border-bottom: 2px solid #ddd; }
+    h1 { margin: 0 20px 0 0; font-size: 22px; }
+    button, input { font: inherit; }
+    button { padding: 7px 12px; border: 1px solid #777; border-radius: 6px; background: white; cursor: pointer; }
+    button[aria-pressed="true"] { background: #111; color: white; }
+    #details { padding: 12px 24px 4px; font-size: 21px; font-weight: 700; }
+    #grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding: 16px 24px 24px; }
+    .label { min-height: 70px; display: flex; align-items: center; justify-content: center; border: 2px solid #888; border-radius: 4px; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; font-size: var(--label-size); font-weight: 800; letter-spacing: .02em; white-space: nowrap; }
+    body.presentation header { display: none; }
+    body.presentation #details { padding-top: 18px; }
+    @media (max-width: 900px) { #grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    @media print { header { display: none; } .label { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Dense Shelf Fixture</h1>
+    <div id="sets" role="group" aria-label="Fixed test set"></div>
+    <label>字号 <input id="fontSize" type="range" min="26" max="76" value="44"><span id="fontValue">44 px</span></label>
+    <button id="presentation" type="button">隐藏控件</button>
+  </header>
+  <div id="details" aria-live="polite"></div>
+  <main id="grid" aria-label="Synthetic shelf labels"></main>
+  <script>
+    'use strict';
+    // 固定合成数据；不含真实快递标签。前六个 distractor 是数字边界 near-negative。
+    const targets = [
+      '2432','5821','7356','4187','9064','2715','6438','1594','8246','3907',
+      '5173','2684','7415','9362','1847','6259','3571','8024','4693','7138'
+    ];
+    const distractors = [
+      '12432','24321','58210','17356','41870','90640',
+      '1048','2159','3760','4812','5903','6072','7184','8295','9306','1460',
+      '2579','3681','4792','5804','6915','7026','8139','9240','1358','2469',
+      '3570','4681','5792','6803'
+    ];
+    const fixtures = {
+      A: { targetCount: 5, distractorCount: 10 },
+      B: { targetCount: 10, distractorCount: 20 },
+      C: { targetCount: 20, distractorCount: 30 },
+      D: { targetCount: 0, configuredTargets: 20, distractorCount: 30 }
+    };
+    const buttons = document.getElementById('sets');
+    const details = document.getElementById('details');
+    const grid = document.getElementById('grid');
+    let selected = 'A';
+
+    // 固定的互质步长排列；Target 与 Distractor 混合，但每次打开顺序完全相同。
+    function fixedMix(labels) {
+      return Array.from({ length: labels.length }, (_, index) => labels[(index * 7) % labels.length]);
+    }
+    function render() {
+      const spec = fixtures[selected];
+      const selectedTargets = targets.slice(0, spec.targetCount).map((code, index) => {
+        if (selected === 'C' && index === 0) return '8-5-2432';
+        if (selected === 'C' && index === 1) return '9-2-5821';
+        return code;
+      });
+      const labels = fixedMix(selectedTargets.concat(distractors.slice(0, spec.distractorCount)));
+      details.textContent = `Fixture ${selected} · ${spec.configuredTargets || spec.targetCount} configured targets · ${labels.length} visible labels`;
+      grid.replaceChildren(...labels.map(code => {
+        const label = document.createElement('div');
+        label.className = 'label';
+        label.textContent = code;
+        return label;
+      }));
+      buttons.querySelectorAll('button').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.set === selected));
+      });
+    }
+    Object.keys(fixtures).forEach(name => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.set = name;
+      button.textContent = `Fixture ${name}`;
+      button.addEventListener('click', () => { selected = name; render(); });
+      buttons.append(button);
+    });
+    document.getElementById('fontSize').addEventListener('input', event => {
+      const value = Number(event.target.value);
+      document.documentElement.style.setProperty('--label-size', `${value}px`);
+      document.getElementById('fontValue').textContent = `${value} px`;
+    });
+    document.getElementById('presentation').addEventListener('click', () => {
+      document.body.classList.add('presentation');
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') document.body.classList.remove('presentation');
+      if ('ABCD'.includes(event.key.toUpperCase()) && event.key.length === 1) {
+        selected = event.key.toUpperCase(); render();
+      }
+    });
+    render();
+  </script>
+</body>
+</html>

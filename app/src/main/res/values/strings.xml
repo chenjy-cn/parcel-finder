@@ -25,7 +25,6 @@
     <string name="ocr_no_text_yet">No text detected yet</string>
     <string name="ocr_processing_time">OCR time: %1$d ms</string>
     <string name="ocr_processed_count">OCR frames processed: %1$d</string>
-    <string name="target_searching">正在寻找 %1$s</string>
     <string name="target_found">✅ 找到 %1$s</string>
     <string name="target_recognized_content">识别内容：%1$s</string>
     <string name="target_matching_time">匹配耗时：%1$d µs</string>

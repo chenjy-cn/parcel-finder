@@ -20,11 +20,13 @@ import androidx.camera.view.TransformExperimental
 import androidx.camera.view.PreviewView
 import androidx.camera.view.transform.CoordinateTransform
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,7 +34,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -71,7 +73,9 @@ import com.example.parcelfinder.camera.AdaptiveResolutionDebugInfo
 import com.example.parcelfinder.camera.AnalysisResolutionMode
 import com.example.parcelfinder.camera.BenchmarkSegmentSummary
 import com.example.parcelfinder.camera.BenchmarkScenario
+import com.example.parcelfinder.camera.BenchmarkRuntimeInfo
 import com.example.parcelfinder.camera.BenchmarkTestType
+import com.example.parcelfinder.camera.denseShelfSpec
 import com.example.parcelfinder.camera.DetectionSample
 import com.example.parcelfinder.camera.FrameAnalyzer
 import com.example.parcelfinder.camera.FrameMetadata
@@ -192,6 +196,7 @@ private fun CameraPreviewContent(
     }
     var benchmarkActive by remember { mutableStateOf(false) }
     var benchmarkSummary by remember { mutableStateOf<BenchmarkSegmentSummary?>(null) }
+    var debugDetailsExpanded by remember { mutableStateOf(false) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraStatus by remember { mutableStateOf<CameraStatus>(CameraStatus.Initializing) }
     var latestFrame by remember { mutableStateOf<FrameMetadata?>(null) }
@@ -301,6 +306,10 @@ private fun CameraPreviewContent(
                             mappingFinishedElapsedNanos = mappingFinishedNanos,
                             boxPublishedElapsedNanos = boxPublishedNanos,
                             isMatch = matchResult.matches.isNotEmpty(),
+                            matchingProcessingTimeNanos = matchResult.matchingProcessingTimeNanos,
+                            matchedTargetIndices = currentTargets.mapIndexedNotNull { index, target ->
+                                index.takeIf { target.code in matchedIds }
+                            }.toSet(),
                         ),
                     )
                 }
@@ -381,7 +390,10 @@ private fun CameraPreviewContent(
                     analyzer = frameAnalyzer,
                     onStatusChanged = { cameraStatus = it },
                     onAnalysisResolution = { analysisResolutionInfo = it },
-                    onAdaptiveInfo = { adaptiveResolutionInfo = it },
+                    onAdaptiveInfo = {
+                        adaptiveResolutionInfo = it
+                        benchmarkRecorder.updateRuntime(it.toBenchmarkRuntime())
+                    },
                     onResolutionChanging = {
                         targetBoxTracker.reset()
                         visibleBoxes = emptyList()
@@ -446,6 +458,7 @@ private fun CameraPreviewContent(
         }
         CameraTopOverlay(
             targets = targets,
+            targetStates = targetStates,
             onBack = onBack,
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -471,86 +484,59 @@ private fun CameraPreviewContent(
             BenchmarkControls(
                 active = benchmarkActive,
                 summary = benchmarkSummary,
-                onStart = { scenario ->
+                targetCount = targets.size,
+                resolutionInfo = adaptiveResolutionInfo,
+                detailsExpanded = debugDetailsExpanded,
+                onToggleDetails = { debugDetailsExpanded = !debugDetailsExpanded },
+                onSelectResolution = cameraController::setResolutionMode,
+                onStart = { scenario, type ->
                     benchmarkSummary = benchmarkRecorder.start(
-                        type = if (scenario == BenchmarkScenario.MOTION) {
-                            BenchmarkTestType.MOVING
-                        } else {
-                            BenchmarkTestType.STATIC
-                        },
+                        type = type,
                         counters = frameAnalyzer.countersSnapshot(),
                         scenario = scenario,
-                        target = targets.firstOrNull()?.code.orEmpty(),
+                        targetCount = targets.size,
+                        runtime = adaptiveResolutionInfo.toBenchmarkRuntime(),
                     )
                     benchmarkActive = true
                 },
                 onStop = {
+                    benchmarkRecorder.updateRuntime(adaptiveResolutionInfo.toBenchmarkRuntime())
                     benchmarkSummary = benchmarkRecorder.stop(frameAnalyzer.countersSnapshot())
                     benchmarkActive = false
                 },
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 80.dp, end = 12.dp),
+                    .align(Alignment.TopCenter)
+                    .padding(top = 62.dp),
             )
         }
-        if (showDebugDetails && adaptiveResolutionInfo != null) {
-            AdaptiveResolutionControls(
-                info = adaptiveResolutionInfo!!,
-                onSelect = cameraController::setResolutionMode,
+        if (showDebugDetails && debugDetailsExpanded) {
+            CameraDebugDetails(
+                cameraStatus = cameraStatus,
+                frameMetadata = latestFrame,
+                analysisResolutionInfo = analysisResolutionInfo,
+                adaptiveResolutionInfo = adaptiveResolutionInfo,
+                latestOcrText = latestOcrText,
+                latestOcrProcessingTimeMs = latestOcrProcessingTimeMs,
+                ocrProcessedCount = ocrProcessedCount,
+                ocrErrorMessage = ocrErrorMessage,
+                targets = targets,
+                targetStates = targetStates,
+                matchedOcrText = matchedOcrText,
+                latestMatchingTimeNanos = latestMatchingTimeNanos,
+                benchmarkSummary = benchmarkSummary,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else if (cameraStatus is CameraStatus.Error || ocrErrorMessage != null) {
+            Text(
+                text = (cameraStatus as? CameraStatus.Error)?.message ?: ocrErrorMessage.orEmpty(),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 80.dp, start = 12.dp),
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Red.copy(alpha = 0.85f))
+                    .padding(8.dp),
             )
-        }
-        CameraStatusOverlay(
-            cameraStatus = cameraStatus,
-            frameMetadata = latestFrame,
-            analysisResolutionInfo = analysisResolutionInfo,
-            adaptiveResolutionInfo = adaptiveResolutionInfo,
-            latestOcrText = latestOcrText,
-            latestOcrProcessingTimeMs = latestOcrProcessingTimeMs,
-            ocrProcessedCount = ocrProcessedCount,
-            ocrErrorMessage = ocrErrorMessage,
-            targets = targets,
-            targetStates = targetStates,
-            matchedOcrText = matchedOcrText,
-            latestMatchingTimeNanos = latestMatchingTimeNanos,
-            showDebugDetails = showDebugDetails,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
-    }
-}
-
-@Composable
-private fun AdaptiveResolutionControls(
-    info: AdaptiveResolutionDebugInfo,
-    onSelect: (AnalysisResolutionMode) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Card(modifier = modifier.testTag("adaptive_resolution_controls")) {
-        Box {
-            TextButton(onClick = { expanded = true }) {
-                Text(
-                    if (info.mode == AnalysisResolutionMode.Auto) "Resolution: AUTO ▾"
-                    else "Resolution: Force Tier ${info.tier} ▾",
-                )
-            }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                DropdownMenuItem(text = { Text("AUTO") }, onClick = {
-                    expanded = false
-                    onSelect(AnalysisResolutionMode.Auto)
-                })
-                info.candidates.forEachIndexed { index, candidate ->
-                    DropdownMenuItem(
-                        text = { Text("Tier $index — ${candidate.width}×${candidate.height}") },
-                        onClick = {
-                            expanded = false
-                            onSelect(AnalysisResolutionMode.ForceTier(index))
-                        },
-                    )
-                }
-            }
         }
     }
 }
@@ -559,32 +545,85 @@ private fun AdaptiveResolutionControls(
 private fun BenchmarkControls(
     active: Boolean,
     summary: BenchmarkSegmentSummary?,
-    onStart: (BenchmarkScenario) -> Unit,
+    targetCount: Int,
+    resolutionInfo: AdaptiveResolutionDebugInfo?,
+    detailsExpanded: Boolean,
+    onToggleDetails: () -> Unit,
+    onSelectResolution: (AnalysisResolutionMode) -> Unit,
+    onStart: (BenchmarkScenario, BenchmarkTestType) -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var selectedScenario by remember { mutableStateOf(BenchmarkScenario.BASELINE) }
+    var selectedScenario by remember { mutableStateOf(BenchmarkScenario.DENSE_A_5_TARGETS) }
+    var selectedType by remember { mutableStateOf(BenchmarkTestType.STATIC) }
     var scenarioMenuExpanded by remember { mutableStateOf(false) }
-    Card(modifier = modifier.testTag("benchmark_controls")) {
-        Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+    var resolutionMenuExpanded by remember { mutableStateOf(false) }
+    val expectedTargets = selectedScenario.denseShelfSpec()?.expectedTargets ?: 1
+    val autoResolution = resolutionInfo?.mode == AnalysisResolutionMode.Auto
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.Black.copy(alpha = 0.68f))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .testTag("benchmark_controls"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (active) {
-                TextButton(onClick = onStop, modifier = Modifier.testTag("benchmark_stop")) {
-                    Text("Stop Benchmark")
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (active) {
+                Text(
+                    text = "${(summary?.scenario ?: selectedScenario).compactLabel()} · " +
+                        "${summary?.type ?: selectedType} · ${summary?.durationSeconds?.toInt() ?: 0}s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                )
+                CompactDebugButton("STOP", onStop, Modifier.testTag("benchmark_stop"))
+                } else {
+                Box(modifier = Modifier.testTag("adaptive_resolution_controls")) {
+                    CompactDebugButton(
+                        label = if (autoResolution) "AUTO ▾" else "Tier ${resolutionInfo?.tier ?: "—"} ▾",
+                        onClick = { resolutionMenuExpanded = true },
+                        enabled = resolutionInfo != null,
+                    )
+                    DropdownMenu(
+                        expanded = resolutionMenuExpanded,
+                        onDismissRequest = { resolutionMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(text = { Text("AUTO") }, onClick = {
+                            resolutionMenuExpanded = false
+                            onSelectResolution(AnalysisResolutionMode.Auto)
+                        })
+                        resolutionInfo?.candidates?.forEachIndexed { index, candidate ->
+                            DropdownMenuItem(
+                                text = { Text("Tier $index — ${candidate.width}×${candidate.height}") },
+                                onClick = {
+                                    resolutionMenuExpanded = false
+                                    onSelectResolution(AnalysisResolutionMode.ForceTier(index))
+                                },
+                            )
+                        }
+                    }
                 }
-            } else {
                 Box {
-                    TextButton(
-                        onClick = { scenarioMenuExpanded = true },
-                        modifier = Modifier.testTag("benchmark_scenario_selector"),
-                    ) { Text("Scenario: ${selectedScenario.name} ▾") }
+                    CompactDebugButton(
+                        "${selectedScenario.compactLabel()} ▾",
+                        { scenarioMenuExpanded = true },
+                        Modifier.testTag("benchmark_scenario_selector"),
+                    )
                     DropdownMenu(
                         expanded = scenarioMenuExpanded,
                         onDismissRequest = { scenarioMenuExpanded = false },
                     ) {
-                        BenchmarkScenario.entries.forEach { scenario ->
+                        (listOf(BenchmarkScenario.BASELINE) + BenchmarkScenario.entries.filter {
+                            it.denseShelfSpec() != null
+                        }).forEach { scenario ->
                             DropdownMenuItem(
                                 text = { Text(scenario.name) },
                                 onClick = {
@@ -595,40 +634,94 @@ private fun BenchmarkControls(
                         }
                     }
                 }
-                TextButton(
-                    onClick = { onStart(selectedScenario) },
-                    modifier = Modifier.testTag("benchmark_start"),
-                ) { Text("Start Benchmark") }
+                CompactDebugButton(
+                    "${selectedType.name} ▾",
+                    {
+                        selectedType = if (selectedType == BenchmarkTestType.STATIC) {
+                            BenchmarkTestType.MOVING
+                        } else BenchmarkTestType.STATIC
+                    },
+                    Modifier.testTag("benchmark_type_selector"),
+                )
+                CompactDebugButton(
+                    "START",
+                    { onStart(selectedScenario, selectedType) },
+                    Modifier.testTag("benchmark_start"),
+                    enabled = targetCount == expectedTargets && autoResolution,
+                )
+                }
             }
-            if (summary != null) {
-                val style = MaterialTheme.typography.labelSmall
-                Text(if (active) "Benchmark: running" else "Benchmark: stopped", style = style)
-                Text("ID: ${summary.id}", style = style, maxLines = 1)
-                Text("${summary.scenario} · ${summary.type} · ${summary.intervalMs} ms", style = style)
-                Text("Target: ${summary.target} · ${summary.durationSeconds.toInt()} s", style = style)
-                Text("OCR: ${summary.ocrProcessed} · ${"%.1f".format(summary.actualOcrRate)} /s", style = style)
-                Text("OCR median: ${summary.ocrProcessing?.median?.toInt() ?: "—"} ms", style = style)
-                Text("Visible box age: ${summary.visibleBoxAge?.median?.toInt() ?: "—"} ms", style = style)
-                Text("Match / No match: ${summary.matchCount} / ${summary.noMatchCount}", style = style)
-                Text("Failure / Busy / Interval: ${summary.ocrFailures} / ${summary.busySkipped} / ${summary.intervalSkipped}", style = style)
-            }
+            CompactDebugButton(
+                if (detailsExpanded) "Close details" else "Details",
+                onToggleDetails,
+                Modifier.testTag("debug_details_toggle"),
+            )
         }
+        Text(
+            text = buildString {
+                append("${(summary?.scenario ?: selectedScenario).name} · ")
+                append(if (autoResolution) "AUTO" else "FORCED")
+                append(" · ")
+                append(resolutionInfo?.actual?.let { "${it.width}×${it.height}" } ?: "—")
+                append(" · ")
+                append(resolutionInfo?.state ?: "STARTING")
+                if (!active && targetCount != expectedTargets) append(" · Targets $targetCount/$expectedTargets")
+                if (!active && !autoResolution) append(" · AUTO required")
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.84f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+    }
+}
+
+private fun BenchmarkScenario.compactLabel(): String = when (this) {
+    BenchmarkScenario.DENSE_A_5_TARGETS -> "A5"
+    BenchmarkScenario.DENSE_B_10_TARGETS -> "B10"
+    BenchmarkScenario.DENSE_C_20_TARGETS -> "C20"
+    BenchmarkScenario.DENSE_D_NEGATIVE -> "D−"
+    else -> name
+}
+
+@Composable
+private fun CompactDebugButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+        modifier = modifier.heightIn(min = 32.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (enabled) Color.White else Color.LightGray,
+            maxLines = 1,
+        )
     }
 }
 
 @Composable
 private fun CameraTopOverlay(
     targets: List<SearchTarget>,
+    targetStates: Map<String, FoundFeedbackState>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val foundCount = targets.count { targetStates[it.id] == FoundFeedbackState.FOUND }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(Color.Black.copy(alpha = 0.62f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         TextButton(onClick = onBack) {
             Text(
@@ -638,21 +731,26 @@ private fun CameraTopOverlay(
         }
         Column {
             Text(
-                text = stringResource(R.string.searching_for),
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White.copy(alpha = 0.78f),
-            )
-            Text(
-                text = if (targets.size == 1) targets.first().code else "${targets.size} 个目标",
-                style = MaterialTheme.typography.headlineSmall,
+                text = when {
+                    targets.size == 1 && foundCount > 0 -> stringResource(R.string.target_found, targets.first().code)
+                    targets.size == 1 -> stringResource(R.string.searching_for)
+                    else -> compactTargetStatusText(foundCount, targets.size)
+                },
+                style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
+                modifier = Modifier.testTag("target_match_status"),
+            )
+            if (targets.size == 1 && foundCount == 0) Text(
+                text = targets.first().code,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.86f),
             )
         }
     }
 }
 
 @Composable
-private fun CameraStatusOverlay(
+private fun CameraDebugDetails(
     cameraStatus: CameraStatus,
     frameMetadata: FrameMetadata?,
     analysisResolutionInfo: AnalysisResolutionInfo?,
@@ -665,186 +763,158 @@ private fun CameraStatusOverlay(
     targetStates: Map<String, FoundFeedbackState>,
     matchedOcrText: String?,
     latestMatchingTimeNanos: Long?,
-    showDebugDetails: Boolean,
+    benchmarkSummary: BenchmarkSegmentSummary?,
     modifier: Modifier = Modifier,
 ) {
-    val foundCount = targets.count { targetStates[it.id] == FoundFeedbackState.FOUND }
-    val isFound = foundCount > 0
-    Card(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isFound) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-        ),
+            .heightIn(max = 340.dp)
+            .background(Color.Black.copy(alpha = 0.88f))
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp)
+            .testTag("debug_details_panel"),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        Text("Debug details · ${targets.size} targets", style = MaterialTheme.typography.titleSmall, color = Color.White)
+        if (targets.size > 1) targets.forEach { target ->
             Text(
-                text = when {
-                    targets.size == 1 && isFound -> stringResource(R.string.target_found, targets.first().code)
-                    targets.size == 1 -> stringResource(R.string.target_searching, targets.first().code)
-                    else -> multiTargetStatusText(foundCount, targets.size)
-                },
-                style = MaterialTheme.typography.headlineSmall,
-                color = if (isFound) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.testTag("target_match_status"),
-            )
-            if (targets.size > 1) {
-                Column(Modifier.heightIn(max = 116.dp).verticalScroll(rememberScrollState())) {
-                    targets.forEach { target ->
-                        val found = targetStates[target.id] == FoundFeedbackState.FOUND
-                        Text(
-                            text = "${if (found) "✅" else "○"} ${target.code}",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("target_state_${target.id}"),
-                        )
-                    }
-                }
-            }
-            if (cameraStatus is CameraStatus.Error) {
-                Text(text = cameraStatus.message, color = MaterialTheme.colorScheme.error)
-            }
-            if (ocrErrorMessage != null) {
-                Text(
-                    text = ocrErrorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                )
-            }
-            if (showDebugDetails) {
-            Text(
-                text = when (cameraStatus) {
-                    CameraStatus.Initializing -> stringResource(R.string.camera_status_initializing)
-                    CameraStatus.Bound -> stringResource(R.string.camera_status_ready)
-                    CameraStatus.Streaming -> stringResource(R.string.camera_status_streaming)
-                    is CameraStatus.Error -> stringResource(R.string.camera_status_error)
-                },
+                text = "${if (targetStates[target.id] == FoundFeedbackState.FOUND) "✅" else "○"} ${target.code}",
                 style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.testTag("camera_status"),
+                color = Color.White,
+                modifier = Modifier.testTag("target_state_${target.id}"),
             )
-            if (frameMetadata != null) {
-                Text(
-                    text = stringResource(
-                        R.string.camera_frame_metadata,
-                        frameMetadata.width,
-                        frameMetadata.height,
-                        frameMetadata.rotationDegrees,
-                        frameMetadata.sequence,
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.testTag("frame_metadata"),
-                )
-            }
-            analysisResolutionInfo?.let { resolution ->
-                Text(
-                    text = "Requested analysis: ${resolution.requested.width} × " +
-                        "${resolution.requested.height}",
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                val actual = resolution.selectedByCameraX
-                Text(
-                    text = "Actual analysis: ${actual?.width ?: "—"} × " +
-                        "${actual?.height ?: "—"}",
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-            adaptiveResolutionInfo?.let { info ->
-                val performance = info.performance
-                Text(
-                    text = "Resolution: ${if (info.mode == AnalysisResolutionMode.Auto) "AUTO" else "FORCED"} " +
-                        "· Tier ${info.tier + 1}/${info.candidates.size} · ${info.state}",
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Text(
-                    text = "OCR p50/p90: ${performance?.medianMs ?: "—"}/" +
-                        "${performance?.p90Ms ?: "—"} ms · Rate: " +
-                        "${performance?.let { "%.1f".format(it.ocrRate) } ?: "—"}/s",
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Text(
-                    text = "Busy: ${performance?.let { "%.0f".format(it.busyRatio * 100) } ?: "—"}% " +
-                        "· Frames/OCR: ${performance?.framesReceived ?: "—"}/" +
-                        "${performance?.ocrProcessed ?: "—"} · Skip: " +
-                        "${performance?.intervalSkipped ?: "—"}",
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-            if (isFound && matchedOcrText != null) {
-                Text(
-                    text = stringResource(R.string.target_recognized_content, matchedOcrText),
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    modifier = Modifier.testTag("target_matched_text"),
-                )
-            }
-            if (latestMatchingTimeNanos != null) {
-                Text(
-                    text = stringResource(
-                        R.string.target_matching_time,
-                        latestMatchingTimeNanos.toRoundedUpMicroseconds(),
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("target_matching_time"),
-                )
-            }
-            Text(
-                text = if (ocrErrorMessage == null) {
-                    stringResource(R.string.ocr_status_running)
-                } else {
-                    stringResource(R.string.ocr_status_error)
-                },
-                style = MaterialTheme.typography.titleSmall,
-                color = if (ocrErrorMessage == null) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.error
-                },
-                modifier = Modifier.testTag("ocr_status"),
-            )
+        }
+        if (cameraStatus is CameraStatus.Error) {
+            Text(cameraStatus.message, color = Color.Red)
+        }
+        if (ocrErrorMessage != null) {
+            Text(ocrErrorMessage, color = Color.Red, maxLines = 2)
+        }
+        Text(
+            text = when (cameraStatus) {
+                CameraStatus.Initializing -> stringResource(R.string.camera_status_initializing)
+                CameraStatus.Bound -> stringResource(R.string.camera_status_ready)
+                CameraStatus.Streaming -> stringResource(R.string.camera_status_streaming)
+                is CameraStatus.Error -> stringResource(R.string.camera_status_error)
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            modifier = Modifier.testTag("camera_status"),
+        )
+        if (frameMetadata != null) {
             Text(
                 text = stringResource(
-                    R.string.ocr_latest_text,
-                    latestOcrText ?: stringResource(R.string.ocr_no_text_yet),
+                    R.string.camera_frame_metadata,
+                    frameMetadata.width,
+                    frameMetadata.height,
+                    frameMetadata.rotationDegrees,
+                    frameMetadata.sequence,
                 ),
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                modifier = Modifier.testTag("ocr_latest_text"),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier.testTag("frame_metadata"),
             )
-            if (latestOcrProcessingTimeMs != null) {
-                Text(
-                    text = stringResource(
-                        R.string.ocr_processing_time,
-                        latestOcrProcessingTimeMs,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("ocr_processing_time"),
-                )
-            }
+        }
+        analysisResolutionInfo?.let { resolution ->
             Text(
-                text = stringResource(R.string.ocr_processed_count, ocrProcessedCount),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("ocr_processed_count"),
+                text = "Requested analysis: ${resolution.requested.width} × ${resolution.requested.height}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
             )
-            }
+            val actual = resolution.selectedByCameraX
+            Text(
+                text = "Actual analysis: ${actual?.width ?: "—"} × ${actual?.height ?: "—"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+            )
+        }
+        adaptiveResolutionInfo?.let { info ->
+            val performance = info.performance
+            Text(
+                text = "Resolution: ${if (info.mode == AnalysisResolutionMode.Auto) "AUTO" else "FORCED"} " +
+                    "· Tier ${info.tier + 1}/${info.candidates.size} · ${info.state}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+            )
+            Text(
+                text = "OCR p50/p90: ${performance?.medianMs ?: "—"}/" +
+                    "${performance?.p90Ms ?: "—"} ms · Rate: " +
+                    "${performance?.let { "%.1f".format(it.ocrRate) } ?: "—"}/s",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+            )
+            Text(
+                text = "Busy: ${performance?.let { "%.0f".format(it.busyRatio * 100) } ?: "—"}% " +
+                    "· Frames/OCR: ${performance?.framesReceived ?: "—"}/" +
+                    "${performance?.ocrProcessed ?: "—"} · Skip: ${performance?.intervalSkipped ?: "—"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+            )
+        }
+        if (matchedOcrText != null) {
+            Text(
+                text = stringResource(R.string.target_recognized_content, matchedOcrText),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                maxLines = 2,
+                modifier = Modifier.testTag("target_matched_text"),
+            )
+        }
+        if (latestMatchingTimeNanos != null) {
+            Text(
+                text = stringResource(R.string.target_matching_time, latestMatchingTimeNanos.toRoundedUpMicroseconds()),
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White,
+                modifier = Modifier.testTag("target_matching_time"),
+            )
+        }
+        Text(
+            text = if (ocrErrorMessage == null) {
+                stringResource(R.string.ocr_status_running)
+            } else {
+                stringResource(R.string.ocr_status_error)
+            },
+            style = MaterialTheme.typography.titleSmall,
+            color = Color.White,
+            modifier = Modifier.testTag("ocr_status"),
+        )
+        Text(
+            text = stringResource(R.string.ocr_latest_text, latestOcrText ?: stringResource(R.string.ocr_no_text_yet)),
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White,
+            maxLines = 2,
+            modifier = Modifier.testTag("ocr_latest_text"),
+        )
+        if (latestOcrProcessingTimeMs != null) {
+            Text(
+                text = stringResource(R.string.ocr_processing_time, latestOcrProcessingTimeMs),
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White,
+                modifier = Modifier.testTag("ocr_processing_time"),
+            )
+        }
+        Text(
+            text = stringResource(R.string.ocr_processed_count, ocrProcessedCount),
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White,
+            modifier = Modifier.testTag("ocr_processed_count"),
+        )
+        benchmarkSummary?.let { summary ->
+            val style = MaterialTheme.typography.labelSmall
+            Text("Segment: ${summary.id} · ${summary.durationSeconds.toInt()} s", color = Color.White, style = style)
+            Text("Targets/labels: ${summary.targetCount}/${summary.visibleLabelCount ?: "—"} · Unique ${summary.uniqueTargetsFound}", color = Color.White, style = style)
+            Text("OCR: ${summary.ocrProcessed} · ${"%.1f".format(summary.actualOcrRate)}/s · p50/p90 ${summary.ocrProcessing?.median?.toInt() ?: "—"}/${summary.ocrProcessing?.p90 ?: "—"} ms", color = Color.White, style = style)
+            Text("Matcher p50/p90: ${summary.matchingProcessingMicros?.median?.toInt() ?: "—"}/${summary.matchingProcessingMicros?.p90 ?: "—"} µs", color = Color.White, style = style)
+            Text("Match/no-match: ${summary.matchCount}/${summary.noMatchCount} · Busy ${"%.1f".format(summary.busyRatio * 100)}%", color = Color.White, style = style)
+            Text("Failures ${summary.ocrFailures} · Camera errors ${summary.cameraErrorEvents} · Visible box age ${summary.visibleBoxAge?.median?.toInt() ?: "—"} ms", color = Color.White, style = style)
         }
     }
 }
 
-internal fun multiTargetStatusText(foundCount: Int, total: Int): String =
-    if (foundCount == total) "✅ 已找到全部 $total 个目标"
-    else "已找到：$foundCount / $total · 寻找中：${total - foundCount}"
+internal fun compactTargetStatusText(foundCount: Int, total: Int): String =
+    if (foundCount == 0) "正在寻找 $total 个目标"
+    else "✅ 已找到 $foundCount / $total"
 
 private data class CoordinateDebugInfo(
     val frameSequence: Long,
@@ -866,6 +936,14 @@ private data class CoordinateDebugInfo(
 private fun PreviewBoundingBox.toCoordinateString(): String =
     "[${"%.1f".format(left)},${"%.1f".format(top)}," +
         "${"%.1f".format(right)},${"%.1f".format(bottom)}]"
+
+private fun AdaptiveResolutionDebugInfo?.toBenchmarkRuntime(): BenchmarkRuntimeInfo =
+    if (this == null) BenchmarkRuntimeInfo() else BenchmarkRuntimeInfo(
+        resolutionMode = if (mode == AnalysisResolutionMode.Auto) "AUTO" else "FORCED",
+        tier = tier,
+        actualAnalysis = actual,
+        cameraErrorEvents = cameraErrorEvents,
+    )
 
 private fun OcrResult.toDebugText(): String? = text
     .lineSequence()

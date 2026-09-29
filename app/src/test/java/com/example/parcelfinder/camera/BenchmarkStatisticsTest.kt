@@ -13,6 +13,7 @@ class BenchmarkStatisticsTest {
         assertEquals(33.333, result.average, 0.001)
         assertEquals(20L, result.min)
         assertEquals(50L, result.max)
+        assertEquals(50L, result.p90)
     }
 
     @Test

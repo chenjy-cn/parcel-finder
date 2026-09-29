@@ -41,6 +41,7 @@ data class AdaptiveResolutionDebugInfo(
     val actual: AnalysisDimensions?,
     val state: ResolutionState,
     val performance: ResolutionPerformanceWindow?,
+    val cameraErrorEvents: Long,
 )
 
 class CameraController(context: Context) : AutoCloseable {
@@ -74,6 +75,7 @@ class CameraController(context: Context) : AutoCloseable {
     private var windowStartCounters: FrameCounters? = null
     private var cameraInfoWithObserver: CameraInfo? = null
     private var cameraStateObserver: Observer<CameraState>? = null
+    private var cameraErrorEvents = 0L
 
     private val monitor = object : Runnable {
         override fun run() {
@@ -184,6 +186,7 @@ class CameraController(context: Context) : AutoCloseable {
                     Log.i(TAG, "Camera=$id YUV tiers=$dimensions; highestJPEG=$maxStill; startTier=$initialTier")
                     bindCurrentTier()
                 } catch (exception: Exception) {
+                    cameraErrorEvents++
                     Log.e(TAG, "Camera capability query failed", exception)
                     onStatusChanged(CameraStatus.Error(exception.message ?: "Camera initialization failed"))
                 }
@@ -279,6 +282,7 @@ class CameraController(context: Context) : AutoCloseable {
                 currentBinding.onStatusChanged(CameraStatus.Bound)
                 return
             } catch (exception: Exception) {
+                cameraErrorEvents++
                 analysis.clearAnalyzer()
                 Log.w(TAG, "Bind failed for tier=${controller.currentTier} requested=$requestedSize", exception)
                 if (!controller.onBindFailure()) {
@@ -296,6 +300,8 @@ class CameraController(context: Context) : AutoCloseable {
     private fun observeCameraErrors(info: CameraInfo) {
         val observer = Observer<CameraState> { state ->
             if (state.error == null) return@Observer
+            cameraErrorEvents++
+            publishDebug(null)
             val now = SystemClock.elapsedRealtime()
             cameraErrorTimes.addLast(now)
             while (cameraErrorTimes.isNotEmpty() && now - cameraErrorTimes.first() > CAMERA_ERROR_WINDOW_MS) {
@@ -350,6 +356,7 @@ class CameraController(context: Context) : AutoCloseable {
                 actual = actualSize,
                 state = controller.state,
                 performance = performance,
+                cameraErrorEvents = cameraErrorEvents,
             ),
         )
     }

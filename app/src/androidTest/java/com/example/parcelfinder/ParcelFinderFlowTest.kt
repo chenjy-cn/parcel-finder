@@ -29,8 +29,7 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithTag("pickup_code_input").performTextInput("2432")
         composeRule.onNodeWithText("Start Searching").performClick()
 
-        composeRule.onNodeWithText("Searching for:").assertIsDisplayed()
-        composeRule.onNodeWithText("2432").assertIsDisplayed()
+        composeRule.onNodeWithTag("target_match_status").assertIsDisplayed()
         val frameBeforeBackground = waitForCameraFrame()
         val ocrBeforeBackground = waitForOcrFrame()
 
@@ -43,7 +42,7 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithText("Parcel Finder").assertIsDisplayed()
 
         composeRule.onNodeWithText("Start Searching").performClick()
-        composeRule.onNodeWithText("Searching for:").assertIsDisplayed()
+        composeRule.onNodeWithTag("target_match_status").assertIsDisplayed()
         waitForCameraFrame()
         waitForOcrFrame()
         composeRule.onNodeWithTag("camera_preview").assertIsDisplayed()
@@ -58,8 +57,7 @@ class ParcelFinderFlowTest {
 
         composeRule.activityRule.scenario.recreate()
 
-        composeRule.onNodeWithText("Searching for:").assertIsDisplayed()
-        composeRule.onNodeWithText("2432").assertIsDisplayed()
+        composeRule.onNodeWithTag("target_match_status").assertIsDisplayed()
         waitForCameraFrame()
         waitForOcrFrame()
         composeRule.onNodeWithTag("camera_preview").assertIsDisplayed()
@@ -72,10 +70,13 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithTag("pickup_code_input").performTextInput("5821")
         composeRule.onNodeWithTag("add_target").performClick()
         composeRule.onNodeWithText("Start Searching").performClick()
+        composeRule.onNodeWithTag("debug_details_panel").assertDoesNotExist()
+        openDebugDetails()
         composeRule.onNodeWithTag("target_state_2432").assertIsDisplayed()
         composeRule.onNodeWithTag("target_state_5821").assertIsDisplayed()
 
         composeRule.activityRule.scenario.recreate()
+        openDebugDetails()
         composeRule.onNodeWithTag("target_state_2432").assertIsDisplayed()
         composeRule.onNodeWithTag("target_state_5821").assertIsDisplayed()
         composeRule.onNodeWithText("Back").performClick()
@@ -84,6 +85,7 @@ class ParcelFinderFlowTest {
     }
 
     private fun waitForCameraFrame(previousFrameText: String? = null): String {
+        openDebugDetails()
         var currentFrameText = ""
         composeRule.waitUntil(timeoutMillis = 15_000) {
             val nodes = composeRule.onAllNodesWithTag("frame_metadata").fetchSemanticsNodes()
@@ -96,6 +98,7 @@ class ParcelFinderFlowTest {
     }
 
     private fun waitForOcrFrame(previousOcrText: String? = null): String {
+        openDebugDetails()
         var currentOcrText = ""
         composeRule.waitUntil(timeoutMillis = 20_000) {
             val nodes = composeRule.onAllNodesWithTag("ocr_processed_count").fetchSemanticsNodes()
@@ -106,5 +109,11 @@ class ParcelFinderFlowTest {
             processedCount > 0L && currentOcrText != previousOcrText
         }
         return currentOcrText
+    }
+
+    private fun openDebugDetails() {
+        if (composeRule.onAllNodesWithTag("debug_details_panel").fetchSemanticsNodes().isEmpty()) {
+            composeRule.onNodeWithTag("debug_details_toggle").performClick()
+        }
     }
 }
