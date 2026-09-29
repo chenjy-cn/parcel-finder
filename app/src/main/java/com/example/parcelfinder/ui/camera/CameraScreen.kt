@@ -75,6 +75,9 @@ import com.example.parcelfinder.camera.BenchmarkSegmentSummary
 import com.example.parcelfinder.camera.BenchmarkScenario
 import com.example.parcelfinder.camera.BenchmarkRuntimeInfo
 import com.example.parcelfinder.camera.BenchmarkTestType
+import com.example.parcelfinder.camera.BenchmarkHistoryEntry
+import com.example.parcelfinder.camera.BenchmarkResultHistory
+import com.example.parcelfinder.camera.AndroidBenchmarkHistoryStorage
 import com.example.parcelfinder.camera.denseShelfSpec
 import com.example.parcelfinder.camera.DetectionSample
 import com.example.parcelfinder.camera.FrameAnalyzer
@@ -83,9 +86,12 @@ import com.example.parcelfinder.camera.OcrBenchmarkRecorder
 import com.example.parcelfinder.domain.feedback.FoundFeedbackState
 import com.example.parcelfinder.domain.pickup.PickupCodeMatcher
 import com.example.parcelfinder.domain.pickup.SearchTarget
+import com.example.parcelfinder.domain.pickup.SearchTargetList
 import com.example.parcelfinder.ocr.OcrEngine
 import com.example.parcelfinder.ocr.OcrResult
 import kotlinx.coroutines.delay
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 @OptIn(markerClass = [TransformExperimental::class])
@@ -188,8 +194,10 @@ private fun CameraPreviewContent(
     var smoothingEnabled by remember { mutableStateOf(true) }
     val benchmarkRecorder = remember { OcrBenchmarkRecorder() }
     val showBenchmarkControls = remember(context) {
-        ENABLE_BENCHMARK_CONTROLS &&
-            context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        benchmarkToolsVisible(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+    }
+    val resultHistory = remember(context, showBenchmarkControls) {
+        if (showBenchmarkControls) BenchmarkResultHistory(AndroidBenchmarkHistoryStorage(context)) else null
     }
     val showDebugDetails = remember(context) {
         context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -197,6 +205,8 @@ private fun CameraPreviewContent(
     var benchmarkActive by remember { mutableStateOf(false) }
     var benchmarkSummary by remember { mutableStateOf<BenchmarkSegmentSummary?>(null) }
     var debugDetailsExpanded by remember { mutableStateOf(false) }
+    var historyExpanded by remember { mutableStateOf(false) }
+    var historyEntries by remember(resultHistory) { mutableStateOf(resultHistory?.recent().orEmpty()) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraStatus by remember { mutableStateOf<CameraStatus>(CameraStatus.Initializing) }
     var latestFrame by remember { mutableStateOf<FrameMetadata?>(null) }
@@ -259,7 +269,6 @@ private fun CameraPreviewContent(
                                 proxyCropRect = frame.proxyCropRect.toShortString(),
                                 mediaImageCropRect = frame.mediaImageCropRect.toShortString(),
                                 logicalSize = "${logicalWidth}×${logicalHeight}",
-                                matchedText = match.matchedText.orEmpty(),
                                 rawRect = sourceBoundingBox.toShortString(),
                                 mappedRect = mappingResult.boundingBox?.toCoordinateString() ?: "unavailable",
                                 previewSize = "${view.width}×${view.height}",
@@ -331,8 +340,12 @@ private fun CameraPreviewContent(
         }
     }
 
-    DisposableEffect(benchmarkRecorder, frameAnalyzer) {
-        onDispose { benchmarkRecorder.stop(frameAnalyzer.countersSnapshot()) }
+    DisposableEffect(benchmarkRecorder, frameAnalyzer, resultHistory) {
+        onDispose {
+            benchmarkRecorder.stop(frameAnalyzer.countersSnapshot())?.let { stopped ->
+                resultHistory?.append(stopped, System.currentTimeMillis())
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner, targetBoxTracker) {
@@ -487,7 +500,18 @@ private fun CameraPreviewContent(
                 targetCount = targets.size,
                 resolutionInfo = adaptiveResolutionInfo,
                 detailsExpanded = debugDetailsExpanded,
-                onToggleDetails = { debugDetailsExpanded = !debugDetailsExpanded },
+                resultsExpanded = historyExpanded,
+                onToggleDetails = {
+                    debugDetailsExpanded = !debugDetailsExpanded
+                    if (debugDetailsExpanded) historyExpanded = false
+                },
+                onToggleResults = {
+                    historyExpanded = !historyExpanded
+                    if (historyExpanded) {
+                        debugDetailsExpanded = false
+                        historyEntries = resultHistory?.recent().orEmpty()
+                    }
+                },
                 onSelectResolution = cameraController::setResolutionMode,
                 onStart = { scenario, type ->
                     benchmarkSummary = benchmarkRecorder.start(
@@ -501,7 +525,11 @@ private fun CameraPreviewContent(
                 },
                 onStop = {
                     benchmarkRecorder.updateRuntime(adaptiveResolutionInfo.toBenchmarkRuntime())
-                    benchmarkSummary = benchmarkRecorder.stop(frameAnalyzer.countersSnapshot())
+                    val stopped = benchmarkRecorder.stop(frameAnalyzer.countersSnapshot())
+                    benchmarkSummary = stopped
+                    if (stopped != null) {
+                        historyEntries = resultHistory?.append(stopped, System.currentTimeMillis()).orEmpty()
+                    }
                     benchmarkActive = false
                 },
                 modifier = Modifier
@@ -509,7 +537,12 @@ private fun CameraPreviewContent(
                     .padding(top = 62.dp),
             )
         }
-        if (showDebugDetails && debugDetailsExpanded) {
+        if (showBenchmarkControls && historyExpanded) {
+            BenchmarkResultHistoryPanel(
+                entries = historyEntries,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else if (showDebugDetails && debugDetailsExpanded) {
             CameraDebugDetails(
                 cameraStatus = cameraStatus,
                 frameMetadata = latestFrame,
@@ -548,17 +581,24 @@ private fun BenchmarkControls(
     targetCount: Int,
     resolutionInfo: AdaptiveResolutionDebugInfo?,
     detailsExpanded: Boolean,
+    resultsExpanded: Boolean,
     onToggleDetails: () -> Unit,
+    onToggleResults: () -> Unit,
     onSelectResolution: (AnalysisResolutionMode) -> Unit,
     onStart: (BenchmarkScenario, BenchmarkTestType) -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var selectedScenario by remember { mutableStateOf(BenchmarkScenario.DENSE_A_5_TARGETS) }
+    var selectedScenario by remember { mutableStateOf(BenchmarkScenario.REAL_BASELINE) }
     var selectedType by remember { mutableStateOf(BenchmarkTestType.STATIC) }
     var scenarioMenuExpanded by remember { mutableStateOf(false) }
     var resolutionMenuExpanded by remember { mutableStateOf(false) }
-    val expectedTargets = selectedScenario.denseShelfSpec()?.expectedTargets ?: 1
+    val expectedTargets = selectedScenario.denseShelfSpec()?.expectedTargets ?: when (selectedScenario) {
+        BenchmarkScenario.BASELINE -> 1
+        else -> null
+    }
+    val targetCountValid = expectedTargets?.let { targetCount == it }
+        ?: (targetCount in 1..SearchTargetList.MAX_TARGETS)
     val autoResolution = resolutionInfo?.mode == AnalysisResolutionMode.Auto
     Column(
         modifier = modifier
@@ -622,7 +662,7 @@ private fun BenchmarkControls(
                         onDismissRequest = { scenarioMenuExpanded = false },
                     ) {
                         (listOf(BenchmarkScenario.BASELINE) + BenchmarkScenario.entries.filter {
-                            it.denseShelfSpec() != null
+                            it.denseShelfSpec() != null || (it.name.startsWith("REAL_") && it != BenchmarkScenario.REAL_PARCEL)
                         }).forEach { scenario ->
                             DropdownMenuItem(
                                 text = { Text(scenario.name) },
@@ -647,7 +687,7 @@ private fun BenchmarkControls(
                     "START",
                     { onStart(selectedScenario, selectedType) },
                     Modifier.testTag("benchmark_start"),
-                    enabled = targetCount == expectedTargets && autoResolution,
+                    enabled = targetCountValid && autoResolution,
                 )
                 }
             }
@@ -655,6 +695,11 @@ private fun BenchmarkControls(
                 if (detailsExpanded) "Close details" else "Details",
                 onToggleDetails,
                 Modifier.testTag("debug_details_toggle"),
+            )
+            CompactDebugButton(
+                if (resultsExpanded) "Close results" else "Results",
+                onToggleResults,
+                Modifier.testTag("benchmark_results_toggle"),
             )
         }
         Text(
@@ -665,7 +710,9 @@ private fun BenchmarkControls(
                 append(resolutionInfo?.actual?.let { "${it.width}×${it.height}" } ?: "—")
                 append(" · ")
                 append(resolutionInfo?.state ?: "STARTING")
-                if (!active && targetCount != expectedTargets) append(" · Targets $targetCount/$expectedTargets")
+                if (!active && !targetCountValid) {
+                    append(" · Targets $targetCount/${expectedTargets ?: "1..${SearchTargetList.MAX_TARGETS}"}")
+                }
                 if (!active && !autoResolution) append(" · AUTO required")
             },
             style = MaterialTheme.typography.labelSmall,
@@ -682,6 +729,15 @@ private fun BenchmarkScenario.compactLabel(): String = when (this) {
     BenchmarkScenario.DENSE_B_10_TARGETS -> "B10"
     BenchmarkScenario.DENSE_C_20_TARGETS -> "C20"
     BenchmarkScenario.DENSE_D_NEGATIVE -> "D−"
+    BenchmarkScenario.REAL_BASELINE -> "R1"
+    BenchmarkScenario.REAL_DISTANCE -> "R2"
+    BenchmarkScenario.REAL_ANGLE -> "R3"
+    BenchmarkScenario.REAL_GLARE -> "R4"
+    BenchmarkScenario.REAL_CLUTTER -> "R5"
+    BenchmarkScenario.REAL_MULTI_PARCEL -> "R6"
+    BenchmarkScenario.REAL_MOVING -> "R7"
+    BenchmarkScenario.REAL_PARTIAL_OCCLUSION -> "R8"
+    BenchmarkScenario.REAL_NEGATIVE -> "R9"
     else -> name
 }
 
@@ -912,6 +968,46 @@ private fun CameraDebugDetails(
     }
 }
 
+@Composable
+private fun BenchmarkResultHistoryPanel(
+    entries: List<BenchmarkHistoryEntry>,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 400.dp)
+            .background(Color.Black.copy(alpha = 0.9f))
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp)
+            .testTag("benchmark_results_panel"),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Text("Recent Benchmark Results (${entries.size}/20)", color = Color.White)
+        if (entries.isEmpty()) {
+            Text("No completed segments yet", color = Color.White)
+        }
+        entries.forEach { entry ->
+            val style = MaterialTheme.typography.labelSmall
+            val timestamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                .format(Date(entry.timestampEpochMs))
+            Text("${entry.scenario} · ${entry.type} · $timestamp", color = Color.White, style = style)
+            Text("ID ${entry.segmentId} · ${entry.durationMs / 1_000}s · Targets ${entry.targetCount}" +
+                " · Fixture labels ${entry.fixtureLabelCount ?: "—"}", color = Color.White, style = style)
+            Text("OCR ${entry.ocrProcessed} · ${"%.1f".format(entry.ocrRate)}/s" +
+                " · p50/p90 ${entry.ocrP50Ms?.toInt() ?: "—"}/${entry.ocrP90Ms ?: "—"} ms",
+                color = Color.White, style = style)
+            Text("Matcher p50/p90 ${entry.matcherP50Us?.toInt() ?: "—"}/${entry.matcherP90Us ?: "—"} µs" +
+                " · Unique ${entry.uniqueTargetsFound}", color = Color.White, style = style)
+            Text("Busy ${"%.1f".format(entry.busyRatio * 100)}% · Failures ${entry.ocrFailures}" +
+                " · Camera errors ${entry.cameraErrors}", color = Color.White, style = style)
+            Text("${entry.resolutionMode} Tier ${entry.tier?.plus(1) ?: "—"} · " +
+                "${entry.analysisWidth ?: "—"}×${entry.analysisHeight ?: "—"}",
+                color = Color.White, style = style)
+        }
+    }
+}
+
 internal fun compactTargetStatusText(foundCount: Int, total: Int): String =
     if (foundCount == 0) "正在寻找 $total 个目标"
     else "✅ 已找到 $foundCount / $total"
@@ -924,7 +1020,6 @@ private data class CoordinateDebugInfo(
     val proxyCropRect: String,
     val mediaImageCropRect: String,
     val logicalSize: String,
-    val matchedText: String,
     val rawRect: String,
     val mappedRect: String,
     val previewSize: String,
@@ -962,6 +1057,7 @@ private const val COORDINATE_LOG_INTERVAL_MILLIS = 1_000L
 private const val ENABLE_SMOOTHING_AB_CONTROL = false
 // Phase 8A 人工场景测试期间开启；仅 Debug Build 显示，Release 始终不显示。
 private const val ENABLE_BENCHMARK_CONTROLS = true
+internal fun benchmarkToolsVisible(debuggable: Boolean): Boolean = ENABLE_BENCHMARK_CONTROLS && debuggable
 private const val BOX_HOLD_DURATION_MILLIS = 400L
 private const val BENCHMARK_UI_REFRESH_INTERVAL_MILLIS = 1_000L
 private const val BOX_AGE_SAMPLING_INTERVAL_MILLIS = 100L

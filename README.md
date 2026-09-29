@@ -64,6 +64,7 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 8B：✅ Adaptive High Resolution OCR V1，华为 P40 Pro 远距离回归达到当前可用标准
 - Phase 9A：✅ Multi-target Search V1，Huawei P40 Pro 人工 Test A–H 全部通过
 - Phase 10A：✅ Dense Shelf / Multi-target Stress Benchmark V1，Huawei P40 Pro 人工 A/B/C/C2/D 已完成
+- Phase 10B：✅ Preliminary / Proxy Real Parcel Validation；真实包裹货架静态图片代理测试 PASS，完整现场 R1–R9 待补
 - Screenshot Import：⏳ 后续规划，尚未实现
 
 Phase 1 已完成以下内容：
@@ -198,6 +199,14 @@ Phase 10A 已完成 Dense Shelf / Multi-target Stress Benchmark V1：
 - Huawei P40 Pro 人工结论：A、B 均“整体表现良好、可接受”（用户未给正式等级）；Compact UI 的 5-target Smoke Test **PASS，等级 A**；C Static **A-**，C2 Moving **B**，D Negative Stress **A-**。在当前测试规模下未发现阻塞性问题，20-target Dense Moving 有可感知延迟，仍可完成寻找任务；不宣称完美实时或所有 Android 设备表现相同。
 - Camera Debug 页面默认只保留预览、红框、Found 数、紧凑 Benchmark 控制和一行 AUTO 状态；详细 OCR、Matcher、Resolution、Frames、Busy 等信息移到可展开的 Details 和数值 Logcat。Release 不显示 Benchmark/Details。PreviewView 仍全屏，CameraX `CoordinateTransform` 未修改。
 - 当前设备 Logcat 环形缓冲区未保留本轮 A/B/C/C2/D 的完整 `SEGMENT_STOP`；OCR rate、OCR／Matcher p50/p90、Busy、AUTO Tier、实际 Analysis 分辨率等**没有可靠数值，不能补写**。因此尚不能用本轮实测量化判断 20-target Matcher 与 OCR 哪个是主要耗时，也不以缺失数据为由调参。逐项证据限制见 [PHASE10A_BENCHMARK.md](PHASE10A_BENCHMARK.md)。
+
+Phase 10B 当前完成 **Preliminary / Proxy Real Parcel Validation**，不是完整真实包裹现场验证：
+
+- 用户使用当前 ParcelFinder 对一张真实驿站／包裹货架场景静态图片进行了代理测试，人工结论 **PASS**：系统在该高密度真实包裹视觉场景中初步达到目标取件码搜索预期。没有提供独立 `SEGMENT_STOP` 数值，因此不虚构 OCR rate、延迟或误匹配率。
+- 同一张图片初步覆盖真实纸箱及多种包装材质、多包裹、多标签、其他文字和数字、条码／二维码干扰、不同标签尺寸、画面中的不同表观距离与位置，以及一定的透视／角度差异。这些是**静态图片中的视觉特征**，不能替代真实手机距离变化、连续角度变化或移动扫描。
+- 现场 R1–R9 未逐项完成。动态距离、连续角度、真实动态反光、真实货架移动扫描、受控部分遮挡、严格真实负例 Segment，以及多真实包裹目标的完整现场 Benchmark 均 **Deferred**；当前不作为继续开发的 blocker，也不宣称全部现场条件已验证。
+- 与此前合成 Dense Shelf 的 `20` 目标／`50` 标签 Static **A-**、Moving **B**、Negative Stress **A-** 一并看，当前 V1 先接受现有性能，不立即开展 Tiled OCR、新 OCR Engine、分辨率／Matcher／Smoothing 调参。上述合成压力结果与静态真实图片代理测试属于不同证据，不能混为同一项现场测试。
+- Debug-only `Benchmark Result History` 保存最近 `20` 个已停止 Segment 的聚合摘要至 App 私有本地存储，并保留 Logcat Summary；Release 无入口。历史及 Benchmark 日志不保存 Camera 图片、OCR 原文、目标码或真实包裹个人信息。后续现场测试方法及 Deferred 清单见 [PHASE10B_REAL_PARCEL.md](PHASE10B_REAL_PARCEL.md)。
 
 Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 

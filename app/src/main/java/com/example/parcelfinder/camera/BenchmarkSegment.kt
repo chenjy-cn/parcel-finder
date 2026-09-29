@@ -23,6 +23,15 @@ enum class BenchmarkScenario {
     DENSE_B_10_TARGETS,
     DENSE_C_20_TARGETS,
     DENSE_D_NEGATIVE,
+    REAL_BASELINE,
+    REAL_DISTANCE,
+    REAL_ANGLE,
+    REAL_GLARE,
+    REAL_CLUTTER,
+    REAL_MULTI_PARCEL,
+    REAL_MOVING,
+    REAL_PARTIAL_OCCLUSION,
+    REAL_NEGATIVE,
 }
 
 data class DenseShelfFixtureSpec(val expectedTargets: Int, val visibleLabels: Int)
