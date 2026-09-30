@@ -13,6 +13,10 @@ import com.example.parcelfinder.domain.pickup.SearchTargetList
 import com.example.parcelfinder.domain.pickup.TargetAddResult
 
 enum class ParcelFinderDestination { HOME, SEARCH, PHOTO_SEARCH }
+enum class ScreenshotEntryMode { PICKER, SHARED }
+
+/** Transient only: the caller's content Uri is never written to SavedStateHandle. */
+data class SharedImageBatchRequest(val id: Long, val uriStrings: List<String>, val tooMany: Boolean = false)
 
 data class ImportedTargetsResult(
     val added: Int,
@@ -27,6 +31,14 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
 
     var destination by mutableStateOf(savedDestination())
         private set
+
+    var screenshotEntryMode by mutableStateOf(savedScreenshotEntryMode())
+        private set
+
+    var sharedImageRequest by mutableStateOf<SharedImageBatchRequest?>(null)
+        private set
+
+    private var nextSharedImageRequestId = 0L
 
     var pickupCode by mutableStateOf(savedStateHandle[KEY_PICKUP_CODE] ?: "")
         private set
@@ -100,8 +112,26 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
 
     /** 截图导入必须允许从空 Target List 开始，且不自动提交 Home 输入草稿。 */
     fun startPhotoSearching(): Boolean {
+        sharedImageRequest = null
+        persistScreenshotEntryMode(ScreenshotEntryMode.PICKER)
         updateDestination(ParcelFinderDestination.PHOTO_SEARCH)
         return true
+    }
+
+    /** A fresh share replaces only the screenshot request, not the existing Target List. */
+    fun startSharedImageBatch(uriStrings: List<String>, tooMany: Boolean = false) {
+        nextSharedImageRequestId += 1L
+        persistScreenshotEntryMode(ScreenshotEntryMode.SHARED)
+        sharedImageRequest = SharedImageBatchRequest(nextSharedImageRequestId, uriStrings, tooMany)
+        updateDestination(ParcelFinderDestination.PHOTO_SEARCH)
+    }
+
+    fun consumeSharedImageRequest(id: Long) {
+        if (sharedImageRequest?.id == id) sharedImageRequest = null
+    }
+
+    fun markScreenshotPickerChosen() {
+        persistScreenshotEntryMode(ScreenshotEntryMode.PICKER)
     }
 
     /** 仅在用户确认后写入目标列表；沿用 SearchTargetList 的规范化、去重和 20 个上限。 */
@@ -127,6 +157,8 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
     /** 已确认的截图目标直接进入 Camera，不把 Home 中未提交的草稿意外加入列表。 */
     fun startCameraSearchFromImport(): Boolean {
         if (destination != ParcelFinderDestination.PHOTO_SEARCH || targets.isEmpty()) return false
+        sharedImageRequest = null
+        persistScreenshotEntryMode(ScreenshotEntryMode.PICKER)
         searchSessionId += 1L
         savedStateHandle[KEY_SEARCH_SESSION_ID] = searchSessionId
         feedback.resetForSession(searchSessionId, targets)
@@ -137,6 +169,8 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
 
     fun endPhotoSearching() {
         if (destination == ParcelFinderDestination.PHOTO_SEARCH) {
+            sharedImageRequest = null
+            persistScreenshotEntryMode(ScreenshotEntryMode.PICKER)
             updateDestination(ParcelFinderDestination.HOME)
         }
     }
@@ -192,9 +226,19 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
         savedStateHandle[KEY_DESTINATION] = value.name
     }
 
+    private fun persistScreenshotEntryMode(value: ScreenshotEntryMode) {
+        screenshotEntryMode = value
+        savedStateHandle[KEY_SCREENSHOT_ENTRY_MODE] = value.name
+    }
+
     private fun savedDestination(): ParcelFinderDestination = savedStateHandle.get<String>(KEY_DESTINATION)
         ?.let { name -> ParcelFinderDestination.entries.firstOrNull { it.name == name } }
         ?: ParcelFinderDestination.HOME
+
+    private fun savedScreenshotEntryMode(): ScreenshotEntryMode =
+        savedStateHandle.get<String>(KEY_SCREENSHOT_ENTRY_MODE)
+            ?.let { name -> ScreenshotEntryMode.entries.firstOrNull { it.name == name } }
+            ?: ScreenshotEntryMode.PICKER
 
     private fun encodeSnapshot(snapshot: FoundFeedbackSnapshot): String =
         "${snapshot.sessionId}|${snapshot.target}|${snapshot.state.name}|${snapshot.foundUntilElapsedMs}"
@@ -212,6 +256,7 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
 
     private companion object {
         const val KEY_DESTINATION = "destination"
+        const val KEY_SCREENSHOT_ENTRY_MODE = "screenshot_entry_mode"
         const val KEY_PICKUP_CODE = "pickup_code"
         const val KEY_TARGET_CODES = "target_codes"
         const val KEY_CAMERA_PERMISSION_REQUESTED = "camera_permission_requested"

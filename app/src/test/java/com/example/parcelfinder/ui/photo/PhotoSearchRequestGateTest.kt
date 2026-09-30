@@ -31,4 +31,16 @@ class PhotoSearchRequestGateTest {
         lateChineseCallback()
         org.junit.Assert.assertEquals("new screenshot", visibleReview)
     }
+
+    @Test fun newSharedImageInvalidatesOldPickerAndOcrCallbacks() {
+        val gate = PhotoSearchRequestGate()
+        val pickerRequest = gate.begin()
+        val sharedRequest = gate.begin()
+        assertFalse(gate.isCurrent(pickerRequest))
+        assertTrue(gate.isCurrent(sharedRequest))
+
+        val nextSharedRequest = gate.begin()
+        assertFalse(gate.isCurrent(sharedRequest))
+        assertTrue(gate.isCurrent(nextSharedRequest))
+    }
 }

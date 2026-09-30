@@ -35,6 +35,10 @@ fun ParcelFinderApp(
         ParcelFinderDestination.PHOTO_SEARCH -> PhotoSearchScreen(
             latinOcrEngineFactory = { MlKitOcrEngine() },
             chineseOcrEngineFactory = { MlKitChineseScreenshotOcrEngine() },
+            entryMode = parcelFinderViewModel.screenshotEntryMode,
+            sharedImageRequest = parcelFinderViewModel.sharedImageRequest,
+            onSharedImageRequestConsumed = parcelFinderViewModel::consumeSharedImageRequest,
+            onScreenshotPickerChosen = parcelFinderViewModel::markScreenshotPickerChosen,
             onAddCandidates = parcelFinderViewModel::addImportedTargets,
             onStartCameraSearch = parcelFinderViewModel::startCameraSearchFromImport,
             onBack = parcelFinderViewModel::endPhotoSearching,

@@ -1,6 +1,7 @@
 package com.example.parcelfinder.ui.photo
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -44,14 +45,19 @@ import com.example.parcelfinder.ocr.OcrEngine
 import com.example.parcelfinder.ocr.OcrInput
 import com.example.parcelfinder.ocr.OcrResult
 import com.example.parcelfinder.ui.ImportedTargetsResult
+import com.example.parcelfinder.ui.ScreenshotEntryMode
+import com.example.parcelfinder.ui.SharedImageBatchRequest
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 private sealed interface ScreenshotUiState {
     data object Empty : ScreenshotUiState
     data object Loading : ScreenshotUiState
-    data object Processing : ScreenshotUiState
+    data class Processing(val index: Int, val total: Int) : ScreenshotUiState
     data class Review(
         val candidates: List<PickupCodeCandidate>,
         val selected: Set<String>,
@@ -61,16 +67,27 @@ private sealed interface ScreenshotUiState {
         val recoveryTrace: List<String> = emptyList(),
         val candidateSources: Map<String, String> = emptyMap(),
         val performance: ScreenshotImportPerformance? = null,
+        val batch: ImageBatchOutcome<ImageImportResult>? = null,
         val importResult: ImportedTargetsResult? = null,
     ) : ScreenshotUiState
     data class Failure(val message: String) : ScreenshotUiState
 }
+
+private data class ImageImportResult(
+    val candidates: List<PickupCodeCandidate>,
+    val candidateSources: Map<String, String>,
+    val singleImageDiagnostics: ScreenshotRecoveryOutput?,
+)
 
 /** Screenshot OCR and bounded ROI recovery remain in memory; only confirmed targets enter SavedState. */
 @Composable
 fun PhotoSearchScreen(
     latinOcrEngineFactory: () -> OcrEngine,
     chineseOcrEngineFactory: () -> OcrEngine,
+    entryMode: ScreenshotEntryMode,
+    sharedImageRequest: SharedImageBatchRequest?,
+    onSharedImageRequestConsumed: (Long) -> Unit,
+    onScreenshotPickerChosen: () -> Unit,
     onAddCandidates: (List<String>) -> ImportedTargetsResult,
     onStartCameraSearch: () -> Boolean,
     onBack: () -> Unit,
@@ -84,81 +101,142 @@ fun PhotoSearchScreen(
     val extractor = remember { PickupCodeExtractor() }
     val requestGate = remember { PhotoSearchRequestGate() }
     val activeRecovery = remember { mutableStateOf<ScreenshotImportRecovery?>(null) }
+    val activeBatchJob = remember { mutableStateOf<Job?>(null) }
     var state by remember { mutableStateOf<ScreenshotUiState>(ScreenshotUiState.Empty) }
     var requestId by remember { mutableLongStateOf(0L) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var showCandidateDiagnostics by remember { mutableStateOf(false) }
     var showRecoveryDiagnostics by remember { mutableStateOf(false) }
+    var pendingPickerRequestId by remember { mutableStateOf<Long?>(null) }
 
     DisposableEffect(requestGate) {
         onDispose {
             requestGate.invalidate()
+            activeBatchJob.value?.cancel()
             activeRecovery.value?.cancel()
+        }
+    }
+
+    fun beginImageRequest(): Long {
+        activeBatchJob.value?.cancel()
+        activeBatchJob.value = null
+        activeRecovery.value?.cancel()
+        activeRecovery.value = null
+        requestId = requestGate.begin()
+        state = ScreenshotUiState.Empty // A late result cannot repopulate the previous review.
+        showDiagnostics = false
+        showCandidateDiagnostics = false
+        showRecoveryDiagnostics = false
+        return requestId
+    }
+
+    /** Picker and Share differ only in Uri source; both use this serial batch pipeline. */
+    fun processImages(uris: List<Uri>, selectedRequest: Long, shared: Boolean) {
+        if (!requestGate.isCurrent(selectedRequest)) return
+        state = ScreenshotUiState.Loading
+        activeBatchJob.value = scope.launch {
+            val result = SequentialImageBatch<Uri, ImageImportResult>(SystemClock::elapsedRealtime).run(
+                images = uris,
+                onStart = { index, total ->
+                    if (requestGate.isCurrent(selectedRequest)) state = ScreenshotUiState.Processing(index, total)
+                },
+                process = { uri ->
+                    val bitmap = withContext(Dispatchers.IO) { loader.load(uri) }
+                    if (!requestGate.isCurrent(selectedRequest)) {
+                        bitmap.recycle()
+                        throw kotlinx.coroutines.CancellationException("Superseded screenshot batch")
+                    }
+                    val latinEngine = try { latinOcrEngineFactory() }
+                        catch (error: Exception) { FailedScreenshotOcrEngine(error) }
+                    val chineseEngine = try { chineseOcrEngineFactory() }
+                        catch (error: Exception) { FailedScreenshotOcrEngine(error) }
+                    val output = suspendCancellableCoroutine<Result<ScreenshotRecoveryOutput>> { continuation ->
+                        val recovery = ScreenshotImportRecovery(latinEngine, chineseEngine, extractor,
+                            mainExecutor, BuildConfig.DEBUG) { recoveryResult ->
+                            if (continuation.isActive) continuation.resume(recoveryResult)
+                        }
+                        activeRecovery.value = recovery
+                        continuation.invokeOnCancellation { recovery.cancel() }
+                        try { recovery.start(bitmap) } catch (error: Throwable) {
+                            recovery.cancel()
+                            if (continuation.isActive) continuation.resume(Result.failure(error))
+                        }
+                    }.getOrThrow()
+                    activeRecovery.value = null
+                    ImageImportResult(
+                        candidates = output.candidates,
+                        candidateSources = output.candidateSources,
+                        singleImageDiagnostics = if (uris.size == 1) output else null,
+                    )
+                },
+            )
+            if (!requestGate.isCurrent(selectedRequest)) return@launch
+            if (result.successes.isEmpty()) {
+                state = ScreenshotUiState.Failure(
+                    if (shared && uris.size > 1) "Unable to open shared images"
+                    else if (shared) "Unable to open shared image"
+                    else "图片读取或识别失败，请重新选择",
+                )
+                return@launch
+            }
+            val candidates = mergeBatchCandidates(result.successes.map { it.second.candidates })
+            val single = result.successes.singleOrNull()?.second?.singleImageDiagnostics
+            val sources = if (BuildConfig.DEBUG) buildMap {
+                result.successes.forEach { (index, image) ->
+                    image.candidates.forEach { candidate ->
+                        val source = image.candidateSources[candidate.targetCode].orEmpty()
+                        val label = if (uris.size > 1) "Image $index · $source" else source
+                        put(candidate.targetCode, listOfNotNull(get(candidate.targetCode), label)
+                            .filter(String::isNotBlank).distinct().joinToString("; "))
+                    }
+                }
+            } else emptyMap()
+            state = ScreenshotUiState.Review(
+                candidates = candidates,
+                selected = candidates.filter { it.confidence == ExtractionConfidence.HIGH }
+                    .map { it.targetCode }.toSet(),
+                latinDiagnostics = single?.latinOcr,
+                chineseDiagnostics = single?.chineseOcr,
+                candidateDiagnostics = single?.diagnostics.orEmpty(),
+                recoveryTrace = single?.recoveryTrace.orEmpty(),
+                candidateSources = sources,
+                performance = single?.performance,
+                batch = if (shared) result else null,
+            )
         }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-        val selectedRequest = requestId
-        if (uri == null || !requestGate.isCurrent(selectedRequest)) {
-            if (requestGate.isCurrent(selectedRequest)) state = ScreenshotUiState.Empty
-            return@rememberLauncherForActivityResult
-        }
-        state = ScreenshotUiState.Loading
-        scope.launch {
-            val bitmap = try {
-                withContext(Dispatchers.IO) { loader.load(uri) }
-            } catch (_: Exception) {
-                if (requestGate.isCurrent(selectedRequest)) state = ScreenshotUiState.Failure("图片读取失败，请重新选择")
-                return@launch
-            }
-            if (!requestGate.isCurrent(selectedRequest)) {
-                bitmap.recycle()
-                return@launch
-            }
-            state = ScreenshotUiState.Processing
-            val latinEngine = try { latinOcrEngineFactory() }
-                catch (error: Exception) { FailedScreenshotOcrEngine(error) }
-            val chineseEngine = try { chineseOcrEngineFactory() }
-                catch (error: Exception) { FailedScreenshotOcrEngine(error) }
-            val recovery = ScreenshotImportRecovery(latinEngine, chineseEngine, extractor,
-                mainExecutor, BuildConfig.DEBUG) { result ->
-                if (!requestGate.isCurrent(selectedRequest)) return@ScreenshotImportRecovery
-                activeRecovery.value = null
-                state = result.fold(
-                    onSuccess = { output ->
-                        ScreenshotUiState.Review(
-                            candidates = output.candidates,
-                            selected = output.candidates.filter { it.confidence == ExtractionConfidence.HIGH }
-                                .map { it.targetCode }.toSet(),
-                            latinDiagnostics = output.latinOcr,
-                            chineseDiagnostics = output.chineseOcr,
-                            candidateDiagnostics = output.diagnostics,
-                            recoveryTrace = output.recoveryTrace,
-                            candidateSources = output.candidateSources,
-                            performance = output.performance,
-                        )
-                    },
-                    onFailure = { ScreenshotUiState.Failure("OCR 识别失败，请更换图片") },
-                )
-            }
-            activeRecovery.value?.cancel()
-            activeRecovery.value = recovery
-            recovery.start(bitmap)
-        }
+        val selectedRequest = pendingPickerRequestId ?: return@rememberLauncherForActivityResult
+        pendingPickerRequestId = null
+        if (!requestGate.isCurrent(selectedRequest)) return@rememberLauncherForActivityResult
+        if (uri == null) state = ScreenshotUiState.Empty
+        else processImages(listOf(uri), selectedRequest, shared = false)
     }
 
-    fun selectScreenshot() {
-        activeRecovery.value?.cancel()
-        activeRecovery.value = null
-        requestId = requestGate.begin()
-        state = ScreenshotUiState.Empty // A late result from the previous screenshot cannot repopulate review.
-        showDiagnostics = false
-        showCandidateDiagnostics = false
-        showRecoveryDiagnostics = false
+    fun selectScreenshot(fromUserAction: Boolean = false) {
+        if (fromUserAction) onScreenshotPickerChosen()
+        pendingPickerRequestId = beginImageRequest()
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
-    LaunchedEffect(Unit) { selectScreenshot() }
+    LaunchedEffect(Unit) {
+        if (entryMode == ScreenshotEntryMode.PICKER) selectScreenshot()
+        else if (sharedImageRequest == null) state = ScreenshotUiState.Failure("Unable to open shared image")
+    }
+
+    LaunchedEffect(sharedImageRequest?.id) {
+        val request = sharedImageRequest ?: return@LaunchedEffect
+        onSharedImageRequestConsumed(request.id)
+        pendingPickerRequestId = null
+        val selectedRequest = beginImageRequest()
+        val uris = try { request.uriStrings.map(Uri::parse) } catch (_: RuntimeException) { emptyList() }
+        when {
+            request.tooMany -> state = ScreenshotUiState.Failure("You can import up to 10 images at a time.")
+            uris.isEmpty() -> state = ScreenshotUiState.Failure("Unable to open shared image")
+            else -> processImages(uris, selectedRequest, shared = true)
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -168,9 +246,20 @@ fun PhotoSearchScreen(
         when (val current = state) {
             ScreenshotUiState.Empty -> Text("请选择短信截图", modifier = Modifier.testTag("photo_status"))
             ScreenshotUiState.Loading -> Text("正在读取截图…", modifier = Modifier.testTag("photo_status"))
-            ScreenshotUiState.Processing -> Text("正在离线识别…", modifier = Modifier.testTag("photo_status"))
+            is ScreenshotUiState.Processing -> Text(
+                if (current.total > 1) "Processing images ${current.index} / ${current.total}"
+                else "正在离线识别…", modifier = Modifier.testTag("photo_status"))
             is ScreenshotUiState.Failure -> Text(current.message, modifier = Modifier.testTag("photo_status"))
             is ScreenshotUiState.Review -> {
+                current.batch?.takeIf { it.failedCount > 0 || it.successes.size > 1 }?.let { batch ->
+                    Text("${batch.successes.size} of ${batch.successes.size + batch.failedCount} images processed successfully")
+                }
+                if (BuildConfig.DEBUG) current.batch?.let { batch ->
+                    Text("Batch: ${batch.successes.size + batch.failedCount} images · ${batch.totalMs} ms · " +
+                        "success ${batch.successes.size} · failed ${batch.failedCount} · " +
+                        "per-image ${batch.perImageMs.joinToString(",")} ms",
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 Text(
                     if (current.candidates.isEmpty()) "No pickup codes found · 未发现符合规则的取件码"
                     else "识别到 ${current.candidates.size} 个取件码，请确认",
@@ -287,7 +376,7 @@ fun PhotoSearchScreen(
             Spacer(Modifier.weight(1f))
         }
         Button(
-            onClick = ::selectScreenshot,
+            onClick = { selectScreenshot(fromUserAction = true) },
             modifier = Modifier.fillMaxWidth().testTag("photo_change_photo"),
         ) { Text("Choose another screenshot") }
     }

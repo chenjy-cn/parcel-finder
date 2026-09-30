@@ -8,7 +8,7 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import java.io.IOException
 
-/** 只从 Picker 授权的 URI 流读取；不复制到 App 文件夹或磁盘缓存。 */
+/** Read only the current Picker- or Share-granted Uri stream; never copy it to app storage. */
 class PhotoBitmapLoader(private val resolver: ContentResolver) {
     fun load(uri: Uri): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -56,7 +56,12 @@ class PhotoBitmapLoader(private val resolver: ContentResolver) {
             ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
             else -> return bitmap
         }
-        val upright = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        val upright = try {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        } catch (error: Throwable) {
+            bitmap.recycle()
+            throw error
+        }
         if (upright !== bitmap) bitmap.recycle()
         return upright
     }

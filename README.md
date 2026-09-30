@@ -66,6 +66,7 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 10A：✅ Dense Shelf / Multi-target Stress Benchmark V1，Huawei P40 Pro 人工 A/B/C/C2/D 已完成
 - Phase 10B：✅ Preliminary / Proxy Real Parcel Validation；真实包裹货架静态图片代理测试 PASS，完整现场 R1–R9 待补
 - Phase 11A：✅ Screenshot Pickup Code Import V1；截图专用 Bundled Latin + Chinese OCR Ensemble 已通过多张真实短信截图人工验证，包括此前困难的中文多短信场景；原 Latin-only R1–R4 失败记录保留为历史证据。未知新格式仍需按真实样本扩展。
+- Phase 11B：✅ Share Screenshot(s) to ParcelFinder V1；Huawei P40 Pro／Huawei Gallery 单图与多图 Share 的 M1–M7 人工测试全部 PASS。一次 1–10 张，串行复用 Phase 11A OCR，统一候选去重／确认；原单图 Share 与 Photo Picker 入口保留。尚未人工验证所有 Android 厂商的 Share Sheet。
 
 Phase 1 已完成以下内容：
 
@@ -209,6 +210,8 @@ Phase 10B 当前完成 **Preliminary / Proxy Real Parcel Validation**，不是�
 - Debug-only `Benchmark Result History` 保存最近 `20` 个已停止 Segment 的聚合摘要至 App 私有本地存储，并保留 Logcat Summary；Release 无入口。历史及 Benchmark 日志不保存 Camera 图片、OCR 原文、目标码或真实包裹个人信息。后续现场测试方法及 Deferred 清单见 [PHASE10B_REAL_PARCEL.md](PHASE10B_REAL_PARCEL.md)。
 
 Phase 11A 的正式用户流程为 `Import Screenshot · 从截图识别取件码` → 本地 OCR → 提取候选 → 人工确认 → 加入 Target List → Camera Search；不再将旧 Shelf Photo Search 作为本阶段主功能。从空 Target List 也能进入系统 `PickVisualMedia`。提取 Pipeline 遍历 OCR Block／Line／Element，支持 `NUMERIC_THREE_PART`（如 `4-3-6011` → Target `6011`、Shelf `4-3`）、`ALPHANUMERIC_THREE_PART`（如 `A1-7-0253` → `0253`，保留前导零）和 `ALPHANUMERIC_SHELF_PLUS_TARGET`（如 `A302-4012`、`F102-3103`）；最后四位数字为 Camera Search Target，前段为货架提示。截图专用 Bundled Latin + Chinese 模型串行全图识别，分别经过相同的提取器后按 Target 合并；未解决的可疑区域再进行有上限的双模型 ROI Recovery。HIGH 默认勾选，POSSIBLE 默认不勾选，只有用户确认后才加入现有 Target List（最多 20 个）。此前仅 Latin OCR 的 F3／R1–R4 真实失败记录仍保留；加入 Ensemble 后，用户使用多张真实短信截图（包括中文正文、多短信 Bubble、日期／电话／普通包裹尾号混杂的困难完整截图）人工测试，最终判定 **PASS，无阻塞问题**，同一截图可提取多个候选。Camera 仍仅运行原有 Latin OCR 实时 Pipeline。截图与 ROI 不上传、不落盘；OCR 原文和候选不写 Logcat／Benchmark History，Debug 诊断仅暂存于当前界面，Release 无入口。现有证据不代表支持所有快递公司、驿站或未知格式，OCR 错误仍需由 Candidate Review 把关。详见 [PHASE11A_PHOTO_SEARCH.md](PHASE11A_PHOTO_SEARCH.md)。
+
+Phase 11B 扩展 Android 分享入口：单张 `ACTION_SEND` 与多张 `ACTION_SEND_MULTIPLE` 均只接受 `image/*` 的临时授权 `content://` Uri，最多 10 张，超过上限明确提示。`EXTRA_STREAM`／`ClipData` 去重收集后一张一张复用 Phase 11A 的受控解码、Latin + Chinese OCR／ROI Recovery、Extractor；最终跨图按 Target 合并，HIGH 优先于 POSSIBLE，一次性人工确认后加入原 Target List。部分失败继续处理，其余全部失败才显示整体错误。原 Home → Import Screenshot／单图 Photo Picker 保留；已存在目标、去重和 20 个上限不变。不新增存储或网络权限，不持久化 URI、截图或 OCR 原文。Huawei P40 Pro／Huawei Gallery 的 **M1–M7 人工测试全部 PASS**：单图、多图、跨图去重、后台新 Batch、Add to Targets／Camera Search 与 Picker 回归均正常。此证据不代表所有 Android 厂商的 Share Sheet 已测试。详见 [PHASE11B_SHARE_SCREENSHOT.md](PHASE11B_SHARE_SCREENSHOT.md)。
 
 Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
