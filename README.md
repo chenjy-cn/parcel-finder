@@ -263,7 +263,7 @@ Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后�
 - `applicationId = com.example.parcelfinder`，`versionName = 1.0`，`versionCode = 1`，未调整版本或签名配置。
 - Debug 输出：`app/build/outputs/apk/debug/app-debug.apk`，Android Debug 签名。
 - Release 输出：`app/build/outputs/apk/release/app-release-unsigned.apk`，**未签名**，不是可直接安装的正式交付包。尚需用户决定正式签名及保留现有数据的安装方案；若未来采用不同正式证书，不能直接覆盖当前 Debug 签名安装。本轮没有生成或替换生产密钥，也没有以 Debug 包冒充 Release。
-- 正式签名后的 Release 安装、调试入口隐藏的实际视觉确认、集中端到端回归仍**待验证**；跨设备／大字体／不同屏幕实际表现也不能由本次 P40 Pro 结果推定。
+- Phase 13 收尾时，正式签名后的 Release 安装、调试入口隐藏的实际视觉确认及集中端到端回归尚待验证；后续正式包人工结果见下方 V1.0 最终记录。跨设备／大字体／不同屏幕实际表现不能由 P40 Pro 结果推定。
 - 既有 V1 限制继续保留：密集移动扫描可能有可感知延迟；未知取件码格式和 OCR 误差仍需人工确认；同末段号码、不同货架仍合并为一个 Camera Target 并提示人工核对；完整真实现场 R1–R9 与跨设备验证仍有证据缺口，不补写 PASS。
 
 ## V1.0 Release Candidate — 验收收尾与本地交付归档
@@ -275,7 +275,7 @@ Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后�
 | 产物 | applicationId | 名称 | versionName / code | 签名状态 |
 | --- | --- | --- | --- | --- |
 | Debug | `com.example.parcelfinder` | 快递找件 | `1.0` / `1` | 原 Android Debug 签名，不作为长期发布身份 |
-| Release | `com.example.parcelfinder` | 快递找件 | `1.0` / `1` | 已由用户本地正式签名并核验，未安装，不覆盖手机旧版 |
+| Release | `com.example.parcelfinder` | 快递找件 | `1.0` / `1` | 用户已手动安装正式 APK，并在 Huawei P40 Pro 完成下述人工验收，结果 PASS |
 | RC | `com.example.parcelfinder.rc` | 快递找件·验收版 | `1.0-rc` / `1` | 已正式签名、核验并并存安装；P40 Pro 本轮 RC1–RC5 全部 PASS |
 
 RC 使用 `initWith(release)`，显式 `isDebuggable=false`，继承 Release 专用依赖；两者共用 `main` 业务代码。RC 专用资源只有应用名称，namespace、Kotlin package、MainActivity 类名及仓库不变。Release 原有 `isMinifyEnabled=false` 未被调整，资源／原生库处理不变，不引入 Debug tooling，也不设置 Debug 签名回退。参考 [Android 构建变体说明](https://developer.android.com/build/build-variants)。
@@ -310,23 +310,23 @@ RC 使用 `initWith(release)`，显式 `isDebuggable=false`，继承 Release 专
 
 | 已签名产物 | 文件 SHA-256 | 大小（bytes） | 安装情况 |
 | --- | --- | --- | --- |
-| `parcel-finder-release.apk` | `0e5bde8ce3679dd5431d19e74cf3f60edd41e386a8463ce72aee246d8b1a024f` | 52500175 | 未安装 |
+| `parcel-finder-release.apk` | `0e5bde8ce3679dd5431d19e74cf3f60edd41e386a8463ce72aee246d8b1a024f` | 52500175 | 签名核验阶段未安装；后续用户报告手动安装并人工验收 PASS |
 | `parcel-finder-rc-acceptance.apk` | `ad05a42104b8b3112c1df6d7c51ea636da83ff9d68220130cf128da00116d8b1` | 52500175 | 仅此包安装到 P40 Pro，Success |
 
 - 两包 `apksigner verify --verbose --print-certs` 均 Verifies，v2 / v3 签名通过，单一签名者 `CN=ParcelFinder Release`，RSA 3072。共同证书 SHA-256 为 `d790e2590299670651fe2d02d7ca2451a95f889908ade608f9e8ca5557a78e91`，与用户导出的公开证书一致，不是 Android Debug 证书。
 - 两包签名后 zipalign 校验通过；非签名元数据的包内文件与已审查未签名产物内容一致。ID、版本、中文名称、非 debuggable 及权限符合上表预期。
 - 安装使用已核验 ID 的 RC APK，没有安装正式包；只执行 RC MainActivity 基础启动，`am start -W` 返回 `Status: ok`，Activity 为 RESUMED。未自动进入 Camera、导入图片或添加目标，不能把启动确认当成 RC1–RC5 通过。
-- 旧 `com.example.parcelfinder` 与新 `.rc` 同时存在；旧包路径、版本及 `lastUpdateTime=2026-09-30 23:24:22` 保持不变。没有访问旧私有数据。密钥备份仍**未确认**；未 Commit、Push、打标签或公开发布。
+- 当次 RC 安装检查中，旧 `com.example.parcelfinder` 与新 `.rc` 同时存在；旧包路径、版本及 `lastUpdateTime=2026-09-30 23:24:22` 保持不变。没有访问旧私有数据。当时密钥备份未确认，尚未 Commit、Push、打标签或公开发布；不将这份历史设备状态当作正式包手动安装后的新检查。
 
 ### 用户本地签名流程及停止点
 
-初次准备时只检查了本工程相关签名配置／文件，未找到可用正式密钥；没有搜索其他私人目录。密钥位置为 `$HOME/Library/Application Support/ParcelFinderSigning/parcel-finder-release.p12`，在两个 Git worktree 之外。2026-10-01 用户报告已在 Mac 本地成功创建；本轮仅核对文件存在、目录权限 700、文件权限 600 及所有者，没有读取密钥内容或索取密码，不再执行创建流程。备份状态仍未确认。
+初次准备时只检查了本工程相关签名配置／文件，未找到可用正式密钥；没有搜索其他私人目录。密钥位置为 `$HOME/Library/Application Support/ParcelFinderSigning/parcel-finder-release.p12`，在两个 Git worktree 之外。2026-10-01 用户报告已在 Mac 本地成功创建；准备阶段仅核对文件存在、目录权限 700、文件权限 600 及所有者，没有读取密钥内容或索取密码，不再执行创建流程。用户现已确认签名密钥备份完成；未读取或独立验证备份内容。
 
-**当前停止点：RC1–RC5 已由用户确认 PASS，冻结已验收字节，仅进行本地交付归档及源码文档提交。** 不重新创建密钥、构建或签名。
+**当前状态：V1.0 本地交付及本设备正式包人工验收完成。** RC1–RC5 与正式包四项人工检查均由用户报告 PASS，签名密钥备份已由用户确认完成。冻结归档 APK，停止功能、UI 与算法开发；本次仅更新记录，不构建、签名或操作设备。
 
 1. 密钥创建步骤已由用户完成，**不要重复运行** `scripts/create-release-key.sh`。该流程先展示路径和非私人证书名称 `CN=ParcelFinder Release`，只有用户输入 `CREATE` 确认后才调用官方 JDK keytool；不擅自填写姓名、邮箱或家庭地址。
 2. 密码只在 keytool 的本地隐藏提示中输入。脚本不生成、接收或保存密码参数，不写 Gradle／环境变量／聊天／shell history，不使用 Debug 密钥。目录权限 700，密钥文件 600；PKCS12、RSA 3072、10000 天有效期、别名 `parcel-finder-release`。`.p12` / `.pfx` 另加 Git 忽略保护，但正式密钥仍应留在仓库外。
-3. 用户另行安全备份密钥及密码，例如独立加密离线备份与密码管理器；**备份未确认完成**。只反馈创建结果，不发送密码、密钥文件或私钥内容。
+3. **签名密钥备份已由用户确认完成**，不代表助手检查过备份或验证过恢复。继续保护密钥及密码，不发送密码、密钥文件或私钥内容，不将其放入仓库或交付目录。
 4. 用户已在本地终端运行 `bash scripts/sign-release-apks.sh` 并完成签名。该脚本检查非调试包和正确 ID，导出公开证书核对确认过的身份，先 zipalign 再 apksigner，验证两包签名指纹一致、最终对齐和 ID，并输出公开指纹、大小及文件校验和。不会执行 adb；每次输出使用新的 Git 忽略目录 `outputs/release-signing.*`，正式和验收包分别命名，不覆盖旧产物。参考 [apksigner](https://developer.android.com/tools/apksigner) 与 [zipalign](https://developer.android.com/tools/zipalign) 官方说明。签名后不得再修改 APK。
 
 只有签名、产物检查通过并再次核对 `.rc` ID 后才能安装验收包。正式包不覆盖现有 Debug 安装；签名不同不能绕过。届时仅启动 `.rc/com.example.parcelfinder.MainActivity`，不迁移旧私有数据。图库可能同时显示两个入口，应选择“快递找件·验收版”。验收版初始目标为空是预期行为。
@@ -345,7 +345,22 @@ RC 使用 `initWith(release)`，显式 `isDebuggable=false`，继承 Release 专
 
 用户另外明确执行了拔掉手机与 Mac 数据线、开启飞行模式并断开网络的使用检查，上述涉及功能仍正常，未发现阻塞性问题。没有补写性能数值或 A/B 等级。这只支持本设备、本轮签名验收包的结论，不等于所有设备、完整真实现场或正式 applicationId APK 的原样人工验收。
 
-正式包保持：**已签名并通过产物检查，尚未原样安装进行人工验收**。两台应用实例的安装和用户数据均保持现状；本次归档不调用 adb，不安装、卸载、清数据或迁移私有数据。密钥备份仍**未确认**。
+RC 收尾当时，正式包尚未原样安装验收，密钥备份也未确认；这两个状态已由下方用户最终反馈更新。此前 RC 结果本身仍不能替代正式包验收证据。
+
+### V1.0 正式包最终人工验收与完成状态（2026-10-01）
+
+**用户已手动安装正式 APK，并在 Huawei P40 Pro 完成以下人工验收，结果 PASS。** 用户明确测试应用为正式“快递找件” `com.example.parcelfinder`，不是 `.rc` 验收版。
+
+| 项目 | 用户实际反馈 | 结果 |
+| --- | --- | --- |
+| 正式界面与键盘操作 | 首页正常，无开发调试入口，键盘展开时主要按钮可操作 | PASS |
+| 截图导入与多图分享 | 候选确认、添加、去重、Shelf 和前导零正常 | PASS |
+| Camera 搜索 | 正例、边界负例及多个目标的识别、红框与反馈正常 | PASS |
+| 后台返回及离线使用 | 拔掉数据线、开启飞行模式并关闭 Wi-Fi 后，本地截图识别与 Camera 搜索仍正常 | PASS |
+
+证据来源仅为本次用户手动安装与人工反馈；助手本轮没有重新执行 ADB、APK 校验和检查、签名检查或自动测试。此前构建／产物核验记录保持原有时间及范围，不将其写成本轮重新执行。没有补写性能数值、A/B 等级、跨设备或完整真实现场全部通过的结论。
+
+用户同时确认**签名密钥备份已完成**；未索取、读取或独立检查密钥、密码或备份。V1.0 在上述本设备验收及本地交付范围内完成，不等于公开发布、上架、创建版本标签或所有未来场景验证完成。归档 APK、版本及签名保持冻结，本次仅更新 README 和本地交付说明，不安装、卸载或修改任何应用数据。
 
 ### 冻结产物、源码对应关系与本地交付
 
@@ -354,7 +369,7 @@ RC 使用 `initWith(release)`，显式 `isDebuggable=false`，继承 Release 专
 - 本次记录的配置 SHA-256：`app/build.gradle.kts` 为 `d1af27a7e527677fe575ad77fdefe80b2859af846e714b44b4096f23e0551b43`；RC 名称资源为 `668825c98872f5c97a3b09a00c9923d5c19e8441326911fb586f1a8a3ce5d17b`。这些是归档时的内容指纹，不是此前单独生成的可重现构建证明。
 - 签名原件保留在 `outputs/release-signing.Et3FN7`。本次先复核上表文件 SHA-256 和签名，再原字节复制为 `outputs/delivery/v1.0/快递找件-v1.0.apk` 及 `outputs/delivery/v1.0/验收留档/快递找件-v1.0-rc.apk`；复制后校验和与原件完全一致，签名未变，不重新构建或签名。
 - 交付目录仅含上述两包、`安装与使用说明.txt`、`SHA256SUMS.txt`，不制作 ZIP，不放密钥、密码、截图或私人日志。`/outputs/` 已被 Git 忽略；源码提交不含 APK。正式文件名中的 v1.0 只是便于识别，不是 Git 标签或 Release 发布。
-- 仍待完成：用户确认安全备份密钥与密码、在明确保留现有数据的安装方案下进行正式 ID 包原样人工验收；跨设备和完整真实现场证据边界仍保留。
+- 正式 ID 包上述原样人工验收及签名密钥备份现均由用户确认完成；跨设备和完整真实现场证据边界仍保留，不列为本轮重新测试通过。
 
 ## 项目结构
 
