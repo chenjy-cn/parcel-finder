@@ -27,7 +27,7 @@ class ParcelFinderFlowTest {
     @Test
     fun cameraCanReceiveFramesAndRecoverAcrossLifecycleChanges() {
         composeRule.onNodeWithTag("pickup_code_input").performTextInput("2432")
-        composeRule.onNodeWithText("Start Searching").performClick()
+        composeRule.onNodeWithText("Camera Search").performClick()
 
         composeRule.onNodeWithTag("target_match_status").assertIsDisplayed()
         val frameBeforeBackground = waitForCameraFrame()
@@ -41,7 +41,7 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithText("Back").performClick()
         composeRule.onNodeWithText("Parcel Finder").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Start Searching").performClick()
+        composeRule.onNodeWithText("Camera Search").performClick()
         composeRule.onNodeWithTag("target_match_status").assertIsDisplayed()
         waitForCameraFrame()
         waitForOcrFrame()
@@ -51,7 +51,7 @@ class ParcelFinderFlowTest {
     @Test
     fun searchSessionSurvivesActivityRecreation() {
         composeRule.onNodeWithTag("pickup_code_input").performTextInput("2432")
-        composeRule.onNodeWithText("Start Searching").performClick()
+        composeRule.onNodeWithText("Camera Search").performClick()
         waitForCameraFrame()
         waitForOcrFrame()
 
@@ -69,7 +69,7 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithTag("add_target").performClick()
         composeRule.onNodeWithTag("pickup_code_input").performTextInput("5821")
         composeRule.onNodeWithTag("add_target").performClick()
-        composeRule.onNodeWithText("Start Searching").performClick()
+        composeRule.onNodeWithText("Camera Search").performClick()
         composeRule.onNodeWithTag("debug_details_panel").assertDoesNotExist()
         openDebugDetails()
         composeRule.onNodeWithTag("target_state_2432").assertIsDisplayed()

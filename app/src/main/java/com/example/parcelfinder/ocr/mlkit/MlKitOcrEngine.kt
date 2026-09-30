@@ -3,9 +3,12 @@ package com.example.parcelfinder.ocr.mlkit
 import android.graphics.Rect
 import android.os.SystemClock
 import com.example.parcelfinder.ocr.OcrEngine
+import com.example.parcelfinder.ocr.OcrBounds
 import com.example.parcelfinder.ocr.OcrInput
 import com.example.parcelfinder.ocr.OcrResult
+import com.example.parcelfinder.ocr.OcrTextBlock
 import com.example.parcelfinder.ocr.OcrTextElement
+import com.example.parcelfinder.ocr.OcrTextLine
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
@@ -45,6 +48,7 @@ class MlKitOcrEngine : OcrEngine {
                     Result.success(
                         recognizedText.toOcrResult(
                             processingTimeMs = SystemClock.elapsedRealtime() - startedAt,
+                            includeStructure = input is OcrInput.BitmapImage,
                         ),
                     ),
                 )
@@ -59,7 +63,7 @@ class MlKitOcrEngine : OcrEngine {
     }
 }
 
-private fun Text.toOcrResult(processingTimeMs: Long): OcrResult = OcrResult(
+private fun Text.toOcrResult(processingTimeMs: Long, includeStructure: Boolean): OcrResult = OcrResult(
     text = text,
     elements = textBlocks.flatMap { block ->
         block.lines.flatMap { line ->
@@ -72,4 +76,26 @@ private fun Text.toOcrResult(processingTimeMs: Long): OcrResult = OcrResult(
         }
     },
     processingTimeMs = processingTimeMs,
+    // Camera keeps its existing flattened result path; screenshot import alone needs hierarchy.
+    blocks = if (includeStructure) textBlocks.map { block ->
+        OcrTextBlock(
+            text = block.text,
+            boundingBox = block.boundingBox?.let(::Rect),
+            geometry = block.boundingBox?.let { OcrBounds(it.left, it.top, it.right, it.bottom) },
+            lines = block.lines.map { line ->
+                OcrTextLine(
+                    text = line.text,
+                    boundingBox = line.boundingBox?.let(::Rect),
+                    geometry = line.boundingBox?.let { OcrBounds(it.left, it.top, it.right, it.bottom) },
+                    elements = line.elements.map { element ->
+                        OcrTextElement(
+                            element.text,
+                            element.boundingBox?.let(::Rect),
+                            element.boundingBox?.let { OcrBounds(it.left, it.top, it.right, it.bottom) },
+                        )
+                    },
+                )
+            },
+        )
+    } else emptyList(),
 )

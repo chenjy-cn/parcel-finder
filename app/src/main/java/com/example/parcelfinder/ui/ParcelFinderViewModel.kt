@@ -12,7 +12,13 @@ import com.example.parcelfinder.domain.pickup.SearchTarget
 import com.example.parcelfinder.domain.pickup.SearchTargetList
 import com.example.parcelfinder.domain.pickup.TargetAddResult
 
-enum class ParcelFinderDestination { HOME, SEARCH }
+enum class ParcelFinderDestination { HOME, SEARCH, PHOTO_SEARCH }
+
+data class ImportedTargetsResult(
+    val added: Int,
+    val duplicates: Int,
+    val limitReached: Int,
+)
 
 /** 只持久化目标与反馈状态；Camera、OCR 与 Preview 坐标框在恢复后重新创建。 */
 class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : ViewModel() {
@@ -90,6 +96,49 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
         persistFeedback()
         updateDestination(ParcelFinderDestination.SEARCH)
         return true
+    }
+
+    /** 截图导入必须允许从空 Target List 开始，且不自动提交 Home 输入草稿。 */
+    fun startPhotoSearching(): Boolean {
+        updateDestination(ParcelFinderDestination.PHOTO_SEARCH)
+        return true
+    }
+
+    /** 仅在用户确认后写入目标列表；沿用 SearchTargetList 的规范化、去重和 20 个上限。 */
+    fun addImportedTargets(codes: List<String>): ImportedTargetsResult {
+        if (destination != ParcelFinderDestination.PHOTO_SEARCH) return ImportedTargetsResult(0, 0, 0)
+        var updated = targets
+        var added = 0
+        var duplicates = 0
+        var limitReached = 0
+        codes.distinct().forEach { code ->
+            val (next, result) = SearchTargetList.add(updated, code)
+            when (result) {
+                TargetAddResult.ADDED -> { updated = next; added++ }
+                TargetAddResult.DUPLICATE -> duplicates++
+                TargetAddResult.LIMIT_REACHED -> limitReached++
+                else -> Unit // Extraction is conservative; invalid codes cannot be imported.
+            }
+        }
+        if (added > 0) { targets = updated; saveTargets() }
+        return ImportedTargetsResult(added, duplicates, limitReached)
+    }
+
+    /** 已确认的截图目标直接进入 Camera，不把 Home 中未提交的草稿意外加入列表。 */
+    fun startCameraSearchFromImport(): Boolean {
+        if (destination != ParcelFinderDestination.PHOTO_SEARCH || targets.isEmpty()) return false
+        searchSessionId += 1L
+        savedStateHandle[KEY_SEARCH_SESSION_ID] = searchSessionId
+        feedback.resetForSession(searchSessionId, targets)
+        persistFeedback()
+        updateDestination(ParcelFinderDestination.SEARCH)
+        return true
+    }
+
+    fun endPhotoSearching() {
+        if (destination == ParcelFinderDestination.PHOTO_SEARCH) {
+            updateDestination(ParcelFinderDestination.HOME)
+        }
     }
 
     fun endSearching() {

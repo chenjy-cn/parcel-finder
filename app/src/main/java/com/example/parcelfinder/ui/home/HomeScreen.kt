@@ -45,6 +45,7 @@ fun HomeScreen(
     onAddTarget: () -> TargetAddResult,
     onRemoveTarget: (String) -> Unit,
     onStartSearching: () -> Boolean,
+    onStartPhotoSearching: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     var showValidation by remember { mutableStateOf(false) }
@@ -52,9 +53,9 @@ fun HomeScreen(
     val validation = PickupCodeRules.validate(pickupCode)
     val focusManager = LocalFocusManager.current
 
-    fun startSearching() {
+    fun startSearch(action: () -> Boolean) {
         showValidation = true
-        if (onStartSearching()) {
+        if (action()) {
             focusManager.clearFocus()
             listMessage = null
         } else if (targets.isEmpty() && pickupCode.isBlank()) {
@@ -86,7 +87,10 @@ fun HomeScreen(
             listMessage = listMessage,
             onAddTarget = ::addTarget,
             onRemoveTarget = onRemoveTarget,
-            onStartSearching = ::startSearching,
+            onStartSearching = { startSearch(onStartSearching) },
+            onStartPhotoSearching = {
+                if (onStartPhotoSearching()) focusManager.clearFocus()
+            },
             contentPadding = contentPadding,
         )
     }
@@ -102,6 +106,7 @@ private fun HomeContent(
     onAddTarget: () -> Unit,
     onRemoveTarget: (String) -> Unit,
     onStartSearching: () -> Unit,
+    onStartPhotoSearching: () -> Unit,
     contentPadding: PaddingValues,
 ) {
     Column(
@@ -174,9 +179,15 @@ private fun HomeContent(
             }
             Button(
                 onClick = onStartSearching,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("camera_search_button"),
             ) {
                 Text(stringResource(R.string.start_searching))
+            }
+            Button(
+                onClick = onStartPhotoSearching,
+                modifier = Modifier.fillMaxWidth().testTag("photo_search_button"),
+            ) {
+                Text(stringResource(R.string.photo_search))
             }
         }
     }

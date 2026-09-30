@@ -65,7 +65,7 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 9A：✅ Multi-target Search V1，Huawei P40 Pro 人工 Test A–H 全部通过
 - Phase 10A：✅ Dense Shelf / Multi-target Stress Benchmark V1，Huawei P40 Pro 人工 A/B/C/C2/D 已完成
 - Phase 10B：✅ Preliminary / Proxy Real Parcel Validation；真实包裹货架静态图片代理测试 PASS，完整现场 R1–R9 待补
-- Screenshot Import：⏳ 后续规划，尚未实现
+- Phase 11A：✅ Screenshot Pickup Code Import V1；截图专用 Bundled Latin + Chinese OCR Ensemble 已通过多张真实短信截图人工验证，包括此前困难的中文多短信场景；原 Latin-only R1–R4 失败记录保留为历史证据。未知新格式仍需按真实样本扩展。
 
 Phase 1 已完成以下内容：
 
@@ -207,6 +207,8 @@ Phase 10B 当前完成 **Preliminary / Proxy Real Parcel Validation**，不是�
 - 现场 R1–R9 未逐项完成。动态距离、连续角度、真实动态反光、真实货架移动扫描、受控部分遮挡、严格真实负例 Segment，以及多真实包裹目标的完整现场 Benchmark 均 **Deferred**；当前不作为继续开发的 blocker，也不宣称全部现场条件已验证。
 - 与此前合成 Dense Shelf 的 `20` 目标／`50` 标签 Static **A-**、Moving **B**、Negative Stress **A-** 一并看，当前 V1 先接受现有性能，不立即开展 Tiled OCR、新 OCR Engine、分辨率／Matcher／Smoothing 调参。上述合成压力结果与静态真实图片代理测试属于不同证据，不能混为同一项现场测试。
 - Debug-only `Benchmark Result History` 保存最近 `20` 个已停止 Segment 的聚合摘要至 App 私有本地存储，并保留 Logcat Summary；Release 无入口。历史及 Benchmark 日志不保存 Camera 图片、OCR 原文、目标码或真实包裹个人信息。后续现场测试方法及 Deferred 清单见 [PHASE10B_REAL_PARCEL.md](PHASE10B_REAL_PARCEL.md)。
+
+Phase 11A 的正式用户流程为 `Import Screenshot · 从截图识别取件码` → 本地 OCR → 提取候选 → 人工确认 → 加入 Target List → Camera Search；不再将旧 Shelf Photo Search 作为本阶段主功能。从空 Target List 也能进入系统 `PickVisualMedia`。提取 Pipeline 遍历 OCR Block／Line／Element，支持 `NUMERIC_THREE_PART`（如 `4-3-6011` → Target `6011`、Shelf `4-3`）、`ALPHANUMERIC_THREE_PART`（如 `A1-7-0253` → `0253`，保留前导零）和 `ALPHANUMERIC_SHELF_PLUS_TARGET`（如 `A302-4012`、`F102-3103`）；最后四位数字为 Camera Search Target，前段为货架提示。截图专用 Bundled Latin + Chinese 模型串行全图识别，分别经过相同的提取器后按 Target 合并；未解决的可疑区域再进行有上限的双模型 ROI Recovery。HIGH 默认勾选，POSSIBLE 默认不勾选，只有用户确认后才加入现有 Target List（最多 20 个）。此前仅 Latin OCR 的 F3／R1–R4 真实失败记录仍保留；加入 Ensemble 后，用户使用多张真实短信截图（包括中文正文、多短信 Bubble、日期／电话／普通包裹尾号混杂的困难完整截图）人工测试，最终判定 **PASS，无阻塞问题**，同一截图可提取多个候选。Camera 仍仅运行原有 Latin OCR 实时 Pipeline。截图与 ROI 不上传、不落盘；OCR 原文和候选不写 Logcat／Benchmark History，Debug 诊断仅暂存于当前界面，Release 无入口。现有证据不代表支持所有快递公司、驿站或未知格式，OCR 错误仍需由 Candidate Review 把关。详见 [PHASE11A_PHOTO_SEARCH.md](PHASE11A_PHOTO_SEARCH.md)。
 
 Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 

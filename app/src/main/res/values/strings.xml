@@ -6,7 +6,8 @@
     <string name="pickup_code_placeholder">2432</string>
     <string name="pickup_code_empty_error">请输入取件码</string>
     <string name="pickup_code_characters_error">仅支持数字和连字符 (-)</string>
-    <string name="start_searching">Start Searching</string>
+    <string name="start_searching">Camera Search</string>
+    <string name="photo_search">Import Screenshot · 从截图识别取件码</string>
     <string name="searching_for">Searching for:</string>
     <string name="back">Back</string>
     <string name="searching_for_code">Searching for: %1$s</string>

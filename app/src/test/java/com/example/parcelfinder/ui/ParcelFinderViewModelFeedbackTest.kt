@@ -73,4 +73,46 @@ class ParcelFinderViewModelFeedbackTest {
         assertEquals(TargetAddResult.INVALID, viewModel.addTarget())
         assertEquals(1, viewModel.targets.size)
     }
+
+    @Test
+    fun screenshotImportCanStartWithEmptyTargetsAndRetainsTargetsWhenReturningHome() {
+        val handle = SavedStateHandle()
+        val first = ParcelFinderViewModel(handle)
+        assertTrue(first.startPhotoSearching())
+        assertEquals(ParcelFinderDestination.PHOTO_SEARCH, first.destination)
+        assertTrue(first.targets.isEmpty())
+        assertEquals(ImportedTargetsResult(1, 0, 0), first.addImportedTargets(listOf("6011")))
+
+        val restored = ParcelFinderViewModel(handle)
+        assertEquals(ParcelFinderDestination.PHOTO_SEARCH, restored.destination)
+        assertEquals(listOf("6011"), restored.targets.map { it.code })
+        restored.endPhotoSearching()
+        assertEquals(ParcelFinderDestination.HOME, restored.destination)
+        assertEquals(listOf("6011"), restored.targets.map { it.code })
+    }
+
+    @Test fun screenshotImportReusesDuplicateHandling() {
+        val viewModel = ParcelFinderViewModel(SavedStateHandle())
+        viewModel.startPhotoSearching()
+        assertEquals(ImportedTargetsResult(2, 1, 0), viewModel.addImportedTargets(listOf("6011", "7252", "6011", " 6011 ")))
+        assertEquals(listOf("6011", "7252"), viewModel.targets.map { it.code })
+    }
+
+    @Test fun screenshotImportStopsAtTwentyTargets() {
+        val viewModel = ParcelFinderViewModel(SavedStateHandle())
+        viewModel.startPhotoSearching()
+        val codes = (1000..1021).map(Int::toString)
+        assertEquals(ImportedTargetsResult(20, 0, 2), viewModel.addImportedTargets(codes))
+        assertEquals(20, viewModel.targets.size)
+    }
+
+    @Test fun cameraSearchAfterImportDoesNotAddUnsubmittedDraft() {
+        val viewModel = ParcelFinderViewModel(SavedStateHandle())
+        viewModel.updatePickupCode("9999")
+        viewModel.startPhotoSearching()
+        viewModel.addImportedTargets(listOf("6011"))
+        assertTrue(viewModel.startCameraSearchFromImport())
+        assertEquals(ParcelFinderDestination.SEARCH, viewModel.destination)
+        assertEquals(listOf("6011"), viewModel.targets.map { it.code })
+    }
 }

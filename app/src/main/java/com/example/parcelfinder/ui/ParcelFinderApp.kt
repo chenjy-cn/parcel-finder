@@ -2,8 +2,10 @@ package com.example.parcelfinder.ui
 
 import androidx.compose.runtime.Composable
 import com.example.parcelfinder.ocr.mlkit.MlKitOcrEngine
+import com.example.parcelfinder.ocr.mlkit.MlKitChineseScreenshotOcrEngine
 import com.example.parcelfinder.ui.camera.CameraScreen
 import com.example.parcelfinder.ui.home.HomeScreen
+import com.example.parcelfinder.ui.photo.PhotoSearchScreen
 
 @Composable
 fun ParcelFinderApp(
@@ -17,6 +19,7 @@ fun ParcelFinderApp(
             onAddTarget = parcelFinderViewModel::addTarget,
             onRemoveTarget = parcelFinderViewModel::removeTarget,
             onStartSearching = parcelFinderViewModel::startSearching,
+            onStartPhotoSearching = parcelFinderViewModel::startPhotoSearching,
         )
 
         ParcelFinderDestination.SEARCH -> CameraScreen(
@@ -27,6 +30,14 @@ fun ParcelFinderApp(
             onPermissionRequestStarted = parcelFinderViewModel::markCameraPermissionRequested,
             onFrameMatches = parcelFinderViewModel::onFrameMatches,
             onBack = parcelFinderViewModel::endSearching,
+        )
+
+        ParcelFinderDestination.PHOTO_SEARCH -> PhotoSearchScreen(
+            latinOcrEngineFactory = { MlKitOcrEngine() },
+            chineseOcrEngineFactory = { MlKitChineseScreenshotOcrEngine() },
+            onAddCandidates = parcelFinderViewModel::addImportedTargets,
+            onStartCameraSearch = parcelFinderViewModel::startCameraSearchFromImport,
+            onBack = parcelFinderViewModel::endPhotoSearching,
         )
     }
 }

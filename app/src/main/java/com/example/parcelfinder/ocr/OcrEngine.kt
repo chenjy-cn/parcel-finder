@@ -33,9 +33,32 @@ data class OcrResult(
     val text: String,
     val elements: List<OcrTextElement>,
     val processingTimeMs: Long,
+    /** Optional ML Kit hierarchy for screenshot extraction/ephemeral Debug diagnostics. */
+    val blocks: List<OcrTextBlock> = emptyList(),
+)
+
+data class OcrTextBlock(
+    val text: String,
+    val boundingBox: Rect?,
+    val lines: List<OcrTextLine>,
+    val geometry: OcrBounds? = null,
+)
+
+data class OcrTextLine(
+    val text: String,
+    val boundingBox: Rect?,
+    val elements: List<OcrTextElement>,
+    val geometry: OcrBounds? = null,
 )
 
 data class OcrTextElement(
     val text: String,
     val boundingBox: Rect?,
+    val geometry: OcrBounds? = null,
 )
+
+/** Android-free geometry copy for deterministic screenshot reconstruction tests. */
+data class OcrBounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width: Int get() = right - left
+    val height: Int get() = bottom - top
+}
