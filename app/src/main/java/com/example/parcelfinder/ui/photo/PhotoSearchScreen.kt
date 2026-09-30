@@ -8,16 +8,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,13 +24,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.parcelfinder.BuildConfig
@@ -51,6 +42,8 @@ import com.example.parcelfinder.ocr.OcrResult
 import com.example.parcelfinder.ui.ImportedTargetsResult
 import com.example.parcelfinder.ui.ScreenshotEntryMode
 import com.example.parcelfinder.ui.SharedImageBatchRequest
+import com.example.parcelfinder.ui.theme.ParcelStyle
+import com.example.parcelfinder.ui.theme.WarningText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -248,20 +241,35 @@ fun PhotoSearchScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, modifier = Modifier.testTag("photo_back")) {
-                Text(stringResource(R.string.back))
-            }
-            Text(stringResource(R.string.photo_title), style = MaterialTheme.typography.titleLarge)
-        }
+    PhotoSearchLayout(
+        onBack = onBack,
+        modifier = modifier,
+        actions = {
+            val review = state as? ScreenshotUiState.Review
+            PhotoSearchActions(
+                hasCandidates = review?.candidates?.isNotEmpty() == true,
+                imported = review?.importResult != null,
+                canAdd = review?.selected?.isNotEmpty() == true,
+                onAdd = {
+                    // Read live state: a second tap or a new batch cannot submit a stale Review.
+                    val current = state as? ScreenshotUiState.Review
+                    if (current != null && current.importResult == null && current.selected.isNotEmpty()) {
+                        val selected = selectedImportCandidates(current.importCandidates, current.selected)
+                        state = current.copy(importResult = onAddCandidates(selected))
+                    }
+                },
+                onStartCamera = { onStartCameraSearch() },
+                onChooseAnother = { selectScreenshot(fromUserAction = true) },
+            )
+        },
+    ) {
         when (val current = state) {
             ScreenshotUiState.Empty -> Text(stringResource(R.string.photo_choose_prompt), modifier = Modifier.testTag("photo_status"))
             ScreenshotUiState.Loading -> Text(stringResource(R.string.photo_loading), modifier = Modifier.testTag("photo_status"))
             is ScreenshotUiState.Processing -> Text(
                 if (current.total > 1) stringResource(R.string.photo_processing_images, current.index, current.total)
                 else stringResource(R.string.photo_recognizing), modifier = Modifier.testTag("photo_status"))
-            is ScreenshotUiState.Failure -> Text(stringResource(current.messageRes), modifier = Modifier.testTag("photo_status"))
+            is ScreenshotUiState.Failure -> WarningText(stringResource(current.messageRes), modifier = Modifier.testTag("photo_status"))
             is ScreenshotUiState.Review -> {
                 current.batch?.takeIf { it.failedCount > 0 || it.successes.size > 1 }?.let { batch ->
                     Text(stringResource(R.string.photo_batch_success, batch.successes.size,
@@ -333,78 +341,38 @@ fun PhotoSearchScreen(
                     }
                 }
                 if (current.candidates.isNotEmpty()) {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    Column(verticalArrangement = Arrangement.spacedBy(ParcelStyle.SpaceSm)) {
                         current.candidates.forEach { candidate ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().testTag("candidate_${candidate.targetCode}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val selectDescription = if (candidate.shelfHint.isBlank()) {
-                                    stringResource(R.string.photo_select_candidate, candidate.targetCode)
-                                } else {
-                                    stringResource(R.string.photo_select_candidate_shelf,
-                                        candidate.targetCode, candidate.shelfHint)
-                                }
-                                Checkbox(
-                                    checked = candidate.targetCode in current.selected,
-                                    enabled = current.importResult == null,
-                                    modifier = Modifier.semantics { contentDescription = selectDescription },
-                                    onCheckedChange = { checked ->
-                                        state = current.copy(selected = if (checked) {
-                                            current.selected + candidate.targetCode
-                                        } else {
-                                            current.selected - candidate.targetCode
-                                        })
-                                    },
-                                )
-                                Column {
-                                    Text(candidate.targetCode, style = MaterialTheme.typography.titleMedium)
-                                    candidate.shelfHint.takeIf(String::isNotBlank)?.let { shelf ->
-                                        Text(stringResource(R.string.photo_shelf_detail, shelf, candidate.fullCode),
-                                            style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    if (BuildConfig.DEBUG) current.candidateSources[candidate.targetCode]?.let { source ->
-                                        Text("OCR: $source", style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    if (candidate.confidence == ExtractionConfidence.POSSIBLE) {
-                                        Text(stringResource(R.string.photo_possible_code), style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    if (current.importCandidates.filter { it.targetCode == candidate.targetCode }
-                                            .map { it.shelfHint }.distinct().size > 1) {
-                                        Text(stringResource(R.string.photo_shelf_conflict), style = MaterialTheme.typography.bodySmall)
-                                    }
-                                }
-                            }
+                            CandidateReviewRow(
+                                candidate = candidate,
+                                selected = candidate.targetCode in current.selected,
+                                enabled = current.importResult == null,
+                                shelfConflict = current.importCandidates.filter { it.targetCode == candidate.targetCode }
+                                    .map { it.shelfHint }.distinct().size > 1,
+                                debugSource = if (BuildConfig.DEBUG) current.candidateSources[candidate.targetCode] else null,
+                                onCheckedChange = { checked ->
+                                    state = current.copy(selected = if (checked) {
+                                        current.selected + candidate.targetCode
+                                    } else {
+                                        current.selected - candidate.targetCode
+                                    })
+                                },
+                            )
                         }
                     }
-                    if (current.importResult == null) {
-                        Button(
-                            onClick = {
-                                val selected = current.importCandidates.filter { it.targetCode in current.selected }
-                                state = current.copy(importResult = onAddCandidates(selected))
-                            },
-                            enabled = current.selected.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth().testTag("add_imported_targets"),
-                        ) { Text(stringResource(R.string.photo_add_targets)) }
-                    } else {
-                        val result = current.importResult
-                        Text(stringResource(R.string.photo_import_result, result.added, result.enriched,
-                            result.shelfConflicts, result.duplicates, result.limitReached))
-                        Button(
-                            onClick = { onStartCameraSearch() },
-                            modifier = Modifier.fillMaxWidth().testTag("start_camera_after_import"),
-                        ) { Text(stringResource(R.string.photo_start_camera)) }
+                    current.importResult?.let { result ->
+                        val messages = buildList {
+                            if (result.added > 0) add(stringResource(R.string.photo_import_added, result.added))
+                            if (result.enriched > 0) add(stringResource(R.string.photo_import_enriched, result.enriched))
+                            if (result.shelfConflicts > 0) add(stringResource(R.string.photo_import_conflicts, result.shelfConflicts))
+                            if (result.duplicates > 0) add(stringResource(R.string.photo_import_duplicates, result.duplicates))
+                            if (result.limitReached > 0) add(stringResource(R.string.photo_import_limit, result.limitReached))
+                        }
+                        Text(messages.joinToString(" · ").ifEmpty { stringResource(R.string.photo_import_no_change) })
                     }
                 }
             }
         }
-        if (state !is ScreenshotUiState.Review || (state as ScreenshotUiState.Review).candidates.isEmpty()) {
-            Spacer(Modifier.weight(1f))
-        }
-        Button(
-            onClick = { selectScreenshot(fromUserAction = true) },
-            modifier = Modifier.fillMaxWidth().testTag("photo_change_photo"),
-        ) { Text(stringResource(R.string.photo_choose_another)) }
     }
 }
 

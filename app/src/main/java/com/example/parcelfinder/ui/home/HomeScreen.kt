@@ -16,7 +16,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,7 +44,9 @@ import com.example.parcelfinder.domain.pickup.PickupCodeRules
 import com.example.parcelfinder.domain.pickup.SearchTarget
 import com.example.parcelfinder.domain.pickup.SearchTargetList
 import com.example.parcelfinder.domain.pickup.TargetAddResult
-import com.example.parcelfinder.ui.targetDisplayText
+import com.example.parcelfinder.ui.theme.ParcelStyle
+import com.example.parcelfinder.ui.theme.TargetLabel
+import com.example.parcelfinder.ui.theme.WarningText
 
 @Composable
 fun HomeScreen(
@@ -126,7 +130,7 @@ private fun HomeContent(
             .fillMaxSize()
             .padding(contentPadding)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            .padding(horizontal = ParcelStyle.PageMargin, vertical = ParcelStyle.SpaceLg),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Top,
     ) {
@@ -134,16 +138,16 @@ private fun HomeContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 480.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
                 text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.primary,
+                style = ParcelStyle.PageTitle,
+                color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
                 text = stringResource(R.string.home_description),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(
@@ -167,6 +171,7 @@ private fun HomeContent(
                     }
                 },
                 isError = error != null,
+                shape = ParcelStyle.ControlShape,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     // 不使用 Ascii（会提示 IME 强制 ASCII）；保留用户自行选择的语言/布局。
@@ -174,27 +179,42 @@ private fun HomeContent(
                     imeAction = ImeAction.Done,
                 ),
             )
-            Button(onClick = onAddTarget, modifier = Modifier.fillMaxWidth().testTag("add_target")) {
+            OutlinedButton(onClick = onAddTarget, shape = ParcelStyle.ControlShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = ParcelStyle.TouchSize).testTag("add_target")) {
                 Text(stringResource(R.string.home_add))
             }
-            if (targets.isNotEmpty()) {
-                Text(stringResource(R.string.home_targets_count, targets.size, SearchTargetList.MAX_TARGETS))
-                targets.forEach { target ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(targetDisplayText(target), modifier = Modifier.weight(1f).testTag("target_${target.id}"))
-                        val deleteDescription = stringResource(R.string.home_delete_target_named, target.code)
-                        TextButton(
-                            onClick = { onRemoveTarget(target.id) },
-                            modifier = Modifier.semantics { contentDescription = deleteDescription },
-                        ) {
-                            Text(stringResource(R.string.home_delete_target))
+            if (targets.isEmpty()) {
+                Text(
+                    stringResource(R.string.home_empty_targets),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("home_empty_targets"),
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.home_targets_count, targets.size, SearchTargetList.MAX_TARGETS),
+                        style = MaterialTheme.typography.titleMedium)
+                    targets.forEach { target ->
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                TargetLabel(target.code, target.shelfHint, modifier = Modifier.testTag("target_${target.id}"))
+                                if (target.hasShelfConflict) WarningText(
+                                    stringResource(R.string.home_shelf_conflict_explanation),
+                                )
+                            }
+                            val deleteDescription = stringResource(R.string.home_delete_target_named, target.code)
+                            TextButton(
+                                onClick = { onRemoveTarget(target.id) },
+                                modifier = Modifier.semantics { contentDescription = deleteDescription },
+                            ) {
+                                Text(stringResource(R.string.home_delete_target))
+                            }
                         }
+                        HorizontalDivider()
                     }
                 }
             }
             if (listMessage != null) {
-                Text(
-                    text = when (listMessage) {
+                val message = when (listMessage) {
                         TargetAddResult.EMPTY -> stringResource(R.string.home_add_first)
                         TargetAddResult.INVALID -> stringResource(R.string.pickup_code_characters_error)
                         TargetAddResult.DUPLICATE -> stringResource(R.string.home_duplicate)
@@ -202,13 +222,11 @@ private fun HomeContent(
                         TargetAddResult.ENRICHED -> stringResource(R.string.home_shelf_enriched)
                         TargetAddResult.SHELF_CONFLICT -> stringResource(R.string.home_shelf_conflict)
                         else -> ""
-                    },
-                    color = if (listMessage == TargetAddResult.ENRICHED) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
-                )
+                    }
+                if (listMessage == TargetAddResult.ENRICHED) Text(message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface)
+                else WarningText(message)
             }
         }
     }
@@ -224,18 +242,20 @@ private fun HomeActionArea(
             .fillMaxWidth()
             .imePadding()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = ParcelStyle.PageMargin, vertical = ParcelStyle.SpaceSm),
+        verticalArrangement = Arrangement.spacedBy(ParcelStyle.SpaceSm),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Button(
             onClick = onStartSearching,
-            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).heightIn(min = 48.dp)
+            shape = ParcelStyle.ControlShape,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).heightIn(min = ParcelStyle.ActionHeight)
                 .testTag("camera_search_button"),
         ) { Text(stringResource(R.string.start_searching)) }
-        Button(
+        OutlinedButton(
             onClick = onStartPhotoSearching,
-            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).heightIn(min = 48.dp)
+            shape = ParcelStyle.ControlShape,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).heightIn(min = ParcelStyle.TouchSize)
                 .testTag("photo_search_button"),
         ) { Text(stringResource(R.string.photo_search)) }
     }

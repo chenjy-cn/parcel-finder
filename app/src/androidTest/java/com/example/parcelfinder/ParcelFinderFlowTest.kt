@@ -112,6 +112,9 @@ class ParcelFinderFlowTest {
     }
 
     private fun openDebugDetails() {
+        if (composeRule.onAllNodesWithTag("camera_debug_panel").fetchSemanticsNodes().isEmpty()) {
+            composeRule.onNodeWithTag("camera_debug_toggle").performClick()
+        }
         if (composeRule.onAllNodesWithTag("debug_details_panel").fetchSemanticsNodes().isEmpty()) {
             composeRule.onNodeWithTag("debug_details_toggle").performClick()
         }

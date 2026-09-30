@@ -217,7 +217,54 @@ Phase 11B 扩展 Android 分享入口：单张 `ACTION_SEND` 与多张 `ACTION_S
 
 Phase 3 仍未整体完成。PP-OCR 对比和最终识别策略选择仍待后续阶段验证；当前 Emulator 和 P40 Pro 数据仅用于开发验证。
 
-当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Preview 保持全屏，顶部显示紧凑用户状态；Debug Details 仅在主动展开时覆盖底部。当前已实现基础目标匹配、红色 Bounding Box 与轻量 Adaptive Smoothing V1；箭头和更复杂的 Tracking 尚未实现。
+当前 Camera 页面主要按竖屏布局设计，但没有锁定屏幕方向。Preview 保持全屏，顶部显示目标预览；完整清单使用底部弹层，Debug Dock 默认收起，详情仅在主动展开时显示。当前已实现基础目标匹配、红色 Bounding Box 与轻量 Adaptive Smoothing V1；箭头和更复杂的 Tracking 尚未实现。
+
+## Phase 13A / 13B / 13C — UI 收尾记录
+
+本节集中保存本轮累计 UI 工作及验收范围（2026-09-30），不另建重复的 Phase 13 文档。当前视觉方案冻结，停止新增功能、视觉调整和页面重构；这不是最终 V1.0 全量验收，也不创建 `v1.0.0` 标签或 GitHub Release。
+
+### 最终界面行为
+
+- 统一 `ParcelStyle`、`TargetLabel`、中文正式文案和系统栏视觉。取件码保留原值及前导零，货架信息为次级文字；不改变 Target / Shelf 数据含义。
+- Camera 保持全屏 Preview 与原红框路径，采用高对比、略微透明的信息层。待寻找目标优先，已找到次之；1–6 个直接展示，7–10 个最多两行预览，11–20 个使用紧凑预览。完整清单通过可滚动底部弹层查看和关闭；小屏／大字体也可使用完整清单。
+- Debug Dock 移到底部，默认收起；展开后才能操作 AUTO / Force Tier、Scenario、Benchmark、详情和测试记录。清单弹层与 Debug 面板互斥，收起面板不停止搜索或 Benchmark。Release 不显示调试入口。
+- Home 的“添加”紧邻输入框下方，使用自适应通栏描边次按钮，与“从截图导入”对齐，复用 48 dp 最小高度、12 dp 圆角和共享字体。底部“摄像头找件／从截图导入”保持键盘展开时可操作；继续使用 `KeyboardType.Text`。
+- 截图候选正文独立滚动，底部独立 Surface 操作区固定显示“添加到待找列表／重新选择截图”。操作区参与正常测量并预留空间，页面统一应用安全 Insets，不以浮层遮住末条候选。添加成功后主按钮沿用“开始摄像头找件”流程。
+- HIGH 默认选中、POSSIBLE 默认未选中；全取消时添加按钮仍可见但禁用。确认时读取整份候选的当前选择，不局限于可见项；保留去重、Shelf 补充／冲突、20 个上限与批次隔离。处理中、失败或无候选时不能提交旧结果。
+
+### 本次真实人工结果
+
+来源：用户在 Huawei P40 Pro 上完成当前 Debug 版本人工验收并报告；整体等级 **A**。
+
+| 项目 | 结果 | 用户确认的范围 |
+| --- | --- | --- |
+| T1 — Home 通栏添加按钮 | PASS | 整行显示，与输入框和其他操作按钮对齐；输入及添加正常 |
+| T2 — 截图候选页固定添加按钮 | PASS | 候选较多时无需滚到底，即可点击底部添加按钮 |
+| T3 — 候选列表与底部操作区 | PASS | 滚动、勾选及取消正常；末条候选完整可见；重新选择始终可用 |
+| T4 — 键盘与流程回归 | PASS | Home 键盘展开时两个入口可点击；添加候选后返回 Home、进入 Camera 正常 |
+
+以上结果不扩写为 V1–V10 全部重新通过、Release 真机通过或所有 Android 设备已验证。此前各阶段结果和失败记录继续按原文证据范围保留；本轮没有新增性能 Benchmark 或动态安全测试。
+
+### 自动验证与静态审查
+
+本轮以 `--offline --rerun-tasks` 实际执行：
+
+- Debug / Release Build：通过。
+- Debug Unit Test：**285** 项，失败 **0**、错误 **0**、跳过 **0**；包括目标展示排序、面板互斥、文字样式／对比度、完整候选选择等检查。
+- Debug / Release Lint：各 **0 error、2 warning**，均为 `LastKnownGoodResolutionStore` 原有 `UseKtx` 建议，未为风格警告扩大修改。打包另提示 4 个依赖原生库无法 strip、按原样打包；不等同于运行故障或已完成原生兼容验收。
+- Android Test APK：编译通过；本轮**未运行** `connectedDebugAndroidTest`。按钮位置、列表顶部／中间／底部固定操作、末条可见、取消／恢复选择及键盘入口等 UI 自动测试只有编译证据，不标记为本轮运行 PASS。
+- 累计差异限定于 UI、主题、文案、相关测试和本节文档；未修改 Camera OCR、Adaptive Resolution、Matcher、坐标映射、Smoothing、Hold、Haptic、截图 OCR／ROI、Share 或 Target / Shelf 业务实现，未新增依赖、权限或后台任务。
+- Release 生成配置为 `DEBUG=false`，最终 Manifest 无 `debuggable=true`。Camera 调试入口由 debuggable gate 隔离；Screenshot OCR / Candidate / Recovery Diagnostics 与来源信息由 Debug 开关隔离。代码检查未发现将真实 OCR 原文、目标码或货架信息写入日志的新增路径；现有帧尺寸、耗时、文本长度等开发日志不等于 OCR 原文。此为代码／产物检查，不替代 Release 真机隐私与视觉验收。
+- 最终 Release 权限为 CAMERA、VIBRATE，以及 AndroidX Core 自动合并的 `com.example.parcelfinder.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`（signature 级，用于非导出动态广播接收器的兼容保护，不是媒体或网络访问权限）。无 INTERNET、ACCESS_NETWORK_STATE、READ_MEDIA_IMAGES、READ_EXTERNAL_STORAGE。保留 ACTION_SEND / ACTION_SEND_MULTIPLE 的 `image/*` 分享入口。
+
+### 安装、交付准备与待验证项
+
+- 本轮强制重建后仅使用 `adb install -r` 更新兼容的 Debug APK，结果 **Success**；MainActivity 已确认处于 **RESUMED**。不卸载、不清除数据、不读取或修改现有目标列表、不自动确认真实候选；不将启动成功当成再次完成 Camera 识别回归。
+- `applicationId = com.example.parcelfinder`，`versionName = 1.0`，`versionCode = 1`，未调整版本或签名配置。
+- Debug 输出：`app/build/outputs/apk/debug/app-debug.apk`，Android Debug 签名。
+- Release 输出：`app/build/outputs/apk/release/app-release-unsigned.apk`，**未签名**，不是可直接安装的正式交付包。尚需用户决定正式签名及保留现有数据的安装方案；若未来采用不同正式证书，不能直接覆盖当前 Debug 签名安装。本轮没有生成或替换生产密钥，也没有以 Debug 包冒充 Release。
+- 正式签名后的 Release 安装、调试入口隐藏的实际视觉确认、集中端到端回归仍**待验证**；跨设备／大字体／不同屏幕实际表现也不能由本次 P40 Pro 结果推定。
+- 既有 V1 限制继续保留：密集移动扫描可能有可感知延迟；未知取件码格式和 OCR 误差仍需人工确认；同末段号码、不同货架仍合并为一个 Camera Target 并提示人工核对；完整真实现场 R1–R9 与跨设备验证仍有证据缺口，不补写 PASS。
 
 ## 项目结构
 

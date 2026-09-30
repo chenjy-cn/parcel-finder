@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -19,6 +20,46 @@ import org.junit.Test
 /** Compiled for Phase 12B; IME pixel behavior still requires manual device verification. */
 class HomeChineseUxAndroidTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Test fun addButtonMatchesInputAndBottomSecondaryButtonWidthAndHeight() {
+        composeRule.setContent {
+            MaterialTheme {
+                HomeScreen(
+                    pickupCode = "", targets = emptyList(), onPickupCodeChange = {},
+                    onAddTarget = { TargetAddResult.EMPTY }, onRemoveTarget = {},
+                    onStartSearching = { false }, onStartPhotoSearching = { true },
+                )
+            }
+        }
+        val input = composeRule.onNodeWithTag("pickup_code_input").getUnclippedBoundsInRoot()
+        val add = composeRule.onNodeWithTag("add_target").getUnclippedBoundsInRoot()
+        val secondary = composeRule.onNodeWithTag("photo_search_button").getUnclippedBoundsInRoot()
+        assertEquals(input.left, add.left)
+        assertEquals(input.right, add.right)
+        assertEquals(secondary.left, add.left)
+        assertEquals(secondary.right, add.right)
+        assertEquals(secondary.bottom - secondary.top, add.bottom - add.top)
+    }
+
+    @Test fun emptyHomeExplainsHowToStartAndKeepsImportAvailable() {
+        var importClicks = 0
+        composeRule.setContent {
+            MaterialTheme {
+                HomeScreen(
+                    pickupCode = "",
+                    targets = emptyList(),
+                    onPickupCodeChange = {},
+                    onAddTarget = { TargetAddResult.EMPTY },
+                    onRemoveTarget = {},
+                    onStartSearching = { false },
+                    onStartPhotoSearching = { importClicks++; true },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("home_empty_targets").assertIsDisplayed()
+        composeRule.onNodeWithTag("photo_search_button").performClick()
+        assertEquals(1, importClicks)
+    }
 
     @Test fun primaryActionsStayInLayoutWithFocusedInputAndTwentyTargets() {
         val input = mutableStateOf("")

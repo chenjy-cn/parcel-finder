@@ -20,20 +20,21 @@ import androidx.camera.view.TransformExperimental
 import androidx.camera.view.PreviewView
 import androidx.camera.view.transform.CoordinateTransform
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -50,17 +51,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -89,7 +87,7 @@ import com.example.parcelfinder.domain.pickup.SearchTarget
 import com.example.parcelfinder.domain.pickup.SearchTargetList
 import com.example.parcelfinder.ocr.OcrEngine
 import com.example.parcelfinder.ocr.OcrResult
-import com.example.parcelfinder.ui.targetDisplayText
+import com.example.parcelfinder.ui.theme.ParcelStyle
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
@@ -107,6 +105,18 @@ fun CameraScreen(
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
+
+    if (targets.isEmpty()) {
+        Column(
+            modifier = modifier.fillMaxSize().padding(24.dp).testTag("camera_empty_targets"),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(stringResource(R.string.camera_no_targets), style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = onBack) { Text(stringResource(R.string.back)) }
+        }
+        return
+    }
 
     val context = LocalContext.current
     val activity = context.findActivity()
@@ -180,6 +190,7 @@ private fun CameraPreviewContent(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = context.findActivity() as LifecycleOwner
+    val panels = remember { CameraPanelState() }
     val foundHapticFeedback = remember(context) { FoundHapticFeedback(context) }
     val currentOnFrameMatches by rememberUpdatedState(onFrameMatches)
     val cameraController = remember { CameraController(context) }
@@ -207,6 +218,8 @@ private fun CameraPreviewContent(
     var benchmarkSummary by remember { mutableStateOf<BenchmarkSegmentSummary?>(null) }
     var debugDetailsExpanded by remember { mutableStateOf(false) }
     var historyExpanded by remember { mutableStateOf(false) }
+    var selectedBenchmarkScenario by remember { mutableStateOf(BenchmarkScenario.REAL_BASELINE) }
+    var selectedBenchmarkType by remember { mutableStateOf(BenchmarkTestType.STATIC) }
     var historyEntries by remember(resultHistory) { mutableStateOf(resultHistory?.recent().orEmpty()) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var cameraStatus by remember { mutableStateOf<CameraStatus>(CameraStatus.Initializing) }
@@ -437,22 +450,6 @@ private fun CameraPreviewContent(
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
-        val activity = context.findActivity()
-        val window = activity?.window
-        val insetsController = window?.let {
-            WindowCompat.getInsetsController(it, it.decorView)
-        }
-        val previousLightStatusBars = insetsController?.isAppearanceLightStatusBars
-        insetsController?.isAppearanceLightStatusBars = false
-
-        onDispose {
-            if (previousLightStatusBars != null) {
-                insetsController?.isAppearanceLightStatusBars = previousLightStatusBars
-            }
-        }
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
         AndroidView(
             factory = { viewContext ->
@@ -475,107 +472,111 @@ private fun CameraPreviewContent(
             targetStates = targetStates,
             onBack = onBack,
             modifier = Modifier.align(Alignment.TopCenter),
+            panels = panels,
         )
-        if (showSmoothingToggle) {
-            Card(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 80.dp, end = 12.dp),
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .navigationBarsPadding().padding(ParcelStyle.SpaceMd),
+            verticalArrangement = Arrangement.spacedBy(ParcelStyle.SpaceSm),
+        ) {
+            if (cameraStatus is CameraStatus.Error || ocrErrorMessage != null) {
+                Text(
+                    text = stringResource(R.string.camera_user_error),
+                    color = ParcelStyle.ErrorOnDark,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth()
+                        .background(ParcelStyle.PanelSurface, ParcelStyle.ControlShape).padding(ParcelStyle.SpaceMd),
+                )
+            }
+            CameraDebugDock(
+                enabled = showBenchmarkControls || showDebugDetails,
+                benchmarkActive = benchmarkActive,
+                modifier = Modifier.fillMaxWidth(),
+                panels = panels,
             ) {
-                TextButton(
-                    onClick = {
-                        targetBoxTracker.reset()
-                        smoothingEnabled = !smoothingEnabled
-                        visibleBoxes = emptyList()
-                    },
-                    modifier = Modifier.testTag("smoothing_toggle"),
-                ) {
-                    Text("Box Smoothing: ${if (smoothingEnabled) "ON" else "OFF"}")
+                if (showSmoothingToggle) {
+                    TextButton(
+                        onClick = {
+                            targetBoxTracker.reset()
+                            smoothingEnabled = !smoothingEnabled
+                            visibleBoxes = emptyList()
+                        },
+                        modifier = Modifier.testTag("smoothing_toggle"),
+                    ) {
+                        Text("Box Smoothing: ${if (smoothingEnabled) "ON" else "OFF"}")
+                    }
+                }
+                if (showBenchmarkControls) {
+                    BenchmarkControls(
+                        active = benchmarkActive,
+                        summary = benchmarkSummary,
+                        targetCount = targets.size,
+                        resolutionInfo = adaptiveResolutionInfo,
+                        detailsExpanded = debugDetailsExpanded,
+                        resultsExpanded = historyExpanded,
+                        selectedScenario = selectedBenchmarkScenario,
+                        selectedType = selectedBenchmarkType,
+                        onSelectScenario = { selectedBenchmarkScenario = it },
+                        onSelectType = { selectedBenchmarkType = it },
+                        onToggleDetails = {
+                            debugDetailsExpanded = !debugDetailsExpanded
+                            if (debugDetailsExpanded) historyExpanded = false
+                        },
+                        onToggleResults = {
+                            historyExpanded = !historyExpanded
+                            if (historyExpanded) {
+                                debugDetailsExpanded = false
+                                historyEntries = resultHistory?.recent().orEmpty()
+                            }
+                        },
+                        onSelectResolution = cameraController::setResolutionMode,
+                        onStart = { scenario, type ->
+                            benchmarkSummary = benchmarkRecorder.start(
+                                type = type,
+                                counters = frameAnalyzer.countersSnapshot(),
+                                scenario = scenario,
+                                targetCount = targets.size,
+                                runtime = adaptiveResolutionInfo.toBenchmarkRuntime(),
+                            )
+                            benchmarkActive = true
+                        },
+                        onStop = {
+                            benchmarkRecorder.updateRuntime(adaptiveResolutionInfo.toBenchmarkRuntime())
+                            val stopped = benchmarkRecorder.stop(frameAnalyzer.countersSnapshot())
+                            benchmarkSummary = stopped
+                            if (stopped != null) {
+                                historyEntries = resultHistory?.append(stopped, System.currentTimeMillis()).orEmpty()
+                            }
+                            benchmarkActive = false
+                        },
+                    )
+                }
+                if (showBenchmarkControls && historyExpanded) {
+                    BenchmarkResultHistoryPanel(entries = historyEntries)
+                } else if (showDebugDetails && debugDetailsExpanded) {
+                    CameraDebugDetails(
+                        cameraStatus = cameraStatus,
+                        frameMetadata = latestFrame,
+                        analysisResolutionInfo = analysisResolutionInfo,
+                        adaptiveResolutionInfo = adaptiveResolutionInfo,
+                        latestOcrText = latestOcrText,
+                        latestOcrProcessingTimeMs = latestOcrProcessingTimeMs,
+                        ocrProcessedCount = ocrProcessedCount,
+                        ocrErrorMessage = ocrErrorMessage,
+                        targets = targets,
+                        targetStates = targetStates,
+                        matchedOcrText = matchedOcrText,
+                        latestMatchingTimeNanos = latestMatchingTimeNanos,
+                        benchmarkSummary = benchmarkSummary,
+                    )
                 }
             }
-        }
-        if (showBenchmarkControls) {
-            BenchmarkControls(
-                active = benchmarkActive,
-                summary = benchmarkSummary,
-                targetCount = targets.size,
-                resolutionInfo = adaptiveResolutionInfo,
-                detailsExpanded = debugDetailsExpanded,
-                resultsExpanded = historyExpanded,
-                onToggleDetails = {
-                    debugDetailsExpanded = !debugDetailsExpanded
-                    if (debugDetailsExpanded) historyExpanded = false
-                },
-                onToggleResults = {
-                    historyExpanded = !historyExpanded
-                    if (historyExpanded) {
-                        debugDetailsExpanded = false
-                        historyEntries = resultHistory?.recent().orEmpty()
-                    }
-                },
-                onSelectResolution = cameraController::setResolutionMode,
-                onStart = { scenario, type ->
-                    benchmarkSummary = benchmarkRecorder.start(
-                        type = type,
-                        counters = frameAnalyzer.countersSnapshot(),
-                        scenario = scenario,
-                        targetCount = targets.size,
-                        runtime = adaptiveResolutionInfo.toBenchmarkRuntime(),
-                    )
-                    benchmarkActive = true
-                },
-                onStop = {
-                    benchmarkRecorder.updateRuntime(adaptiveResolutionInfo.toBenchmarkRuntime())
-                    val stopped = benchmarkRecorder.stop(frameAnalyzer.countersSnapshot())
-                    benchmarkSummary = stopped
-                    if (stopped != null) {
-                        historyEntries = resultHistory?.append(stopped, System.currentTimeMillis()).orEmpty()
-                    }
-                    benchmarkActive = false
-                },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 62.dp),
-            )
-        }
-        if (showBenchmarkControls && historyExpanded) {
-            BenchmarkResultHistoryPanel(
-                entries = historyEntries,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        } else if (showDebugDetails && debugDetailsExpanded) {
-            CameraDebugDetails(
-                cameraStatus = cameraStatus,
-                frameMetadata = latestFrame,
-                analysisResolutionInfo = analysisResolutionInfo,
-                adaptiveResolutionInfo = adaptiveResolutionInfo,
-                latestOcrText = latestOcrText,
-                latestOcrProcessingTimeMs = latestOcrProcessingTimeMs,
-                ocrProcessedCount = ocrProcessedCount,
-                ocrErrorMessage = ocrErrorMessage,
-                targets = targets,
-                targetStates = targetStates,
-                matchedOcrText = matchedOcrText,
-                latestMatchingTimeNanos = latestMatchingTimeNanos,
-                benchmarkSummary = benchmarkSummary,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        } else if (cameraStatus is CameraStatus.Error || ocrErrorMessage != null) {
-            Text(
-                text = stringResource(R.string.camera_user_error),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(Color.Red.copy(alpha = 0.85f))
-                    .padding(8.dp),
-            )
         }
     }
 }
 
 @Composable
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 private fun BenchmarkControls(
     active: Boolean,
     summary: BenchmarkSegmentSummary?,
@@ -583,6 +584,10 @@ private fun BenchmarkControls(
     resolutionInfo: AdaptiveResolutionDebugInfo?,
     detailsExpanded: Boolean,
     resultsExpanded: Boolean,
+    selectedScenario: BenchmarkScenario,
+    selectedType: BenchmarkTestType,
+    onSelectScenario: (BenchmarkScenario) -> Unit,
+    onSelectType: (BenchmarkTestType) -> Unit,
     onToggleDetails: () -> Unit,
     onToggleResults: () -> Unit,
     onSelectResolution: (AnalysisResolutionMode) -> Unit,
@@ -590,8 +595,6 @@ private fun BenchmarkControls(
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var selectedScenario by remember { mutableStateOf(BenchmarkScenario.REAL_BASELINE) }
-    var selectedType by remember { mutableStateOf(BenchmarkTestType.STATIC) }
     var scenarioMenuExpanded by remember { mutableStateOf(false) }
     var resolutionMenuExpanded by remember { mutableStateOf(false) }
     val expectedTargets = selectedScenario.denseShelfSpec()?.expectedTargets ?: when (selectedScenario) {
@@ -604,25 +607,20 @@ private fun BenchmarkControls(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.Black.copy(alpha = 0.68f))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .padding(horizontal = ParcelStyle.SpaceSm, vertical = ParcelStyle.SpaceXs)
             .testTag("benchmark_controls"),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ParcelStyle.SpaceXs),
+            verticalArrangement = Arrangement.spacedBy(ParcelStyle.SpaceXs),
         ) {
-            Row(
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
                 if (active) {
                 Text(
                     text = "${(summary?.scenario ?: selectedScenario).compactLabel()} · " +
                         "${summary?.type ?: selectedType} · ${summary?.durationSeconds?.toInt() ?: 0}s",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
+                    color = ParcelStyle.OnOverlay,
                     maxLines = 1,
                 )
                 CompactDebugButton("STOP", onStop, Modifier.testTag("benchmark_stop"))
@@ -668,7 +666,7 @@ private fun BenchmarkControls(
                             DropdownMenuItem(
                                 text = { Text(scenario.name) },
                                 onClick = {
-                                    selectedScenario = scenario
+                                    onSelectScenario(scenario)
                                     scenarioMenuExpanded = false
                                 },
                             )
@@ -678,9 +676,9 @@ private fun BenchmarkControls(
                 CompactDebugButton(
                     "${selectedType.name} ▾",
                     {
-                        selectedType = if (selectedType == BenchmarkTestType.STATIC) {
+                        onSelectType(if (selectedType == BenchmarkTestType.STATIC) {
                             BenchmarkTestType.MOVING
-                        } else BenchmarkTestType.STATIC
+                        } else BenchmarkTestType.STATIC)
                     },
                     Modifier.testTag("benchmark_type_selector"),
                 )
@@ -691,14 +689,15 @@ private fun BenchmarkControls(
                     enabled = targetCountValid && autoResolution,
                 )
                 }
-            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             CompactDebugButton(
-                if (detailsExpanded) "Close details" else "Details",
+                if (detailsExpanded) "收起详情" else "详情",
                 onToggleDetails,
                 Modifier.testTag("debug_details_toggle"),
             )
             CompactDebugButton(
-                if (resultsExpanded) "Close results" else "Results",
+                if (resultsExpanded) "收起记录" else "测试记录",
                 onToggleResults,
                 Modifier.testTag("benchmark_results_toggle"),
             )
@@ -717,10 +716,8 @@ private fun BenchmarkControls(
                 if (!active && !autoResolution) append(" · AUTO required")
             },
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.84f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+            color = ParcelStyle.OverlaySecondary,
+            modifier = Modifier.padding(horizontal = ParcelStyle.SpaceSm, vertical = ParcelStyle.SpaceXs),
         )
     }
 }
@@ -752,72 +749,14 @@ private fun CompactDebugButton(
     TextButton(
         onClick = onClick,
         enabled = enabled,
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-        modifier = modifier.heightIn(min = 32.dp),
+        contentPadding = PaddingValues(horizontal = ParcelStyle.SpaceSm, vertical = ParcelStyle.SpaceXs),
+        modifier = modifier.heightIn(min = ParcelStyle.TouchSize),
     ) {
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (enabled) Color.White else Color.LightGray,
-            maxLines = 1,
+            color = if (enabled) ParcelStyle.OnOverlay else ParcelStyle.OverlaySecondary,
         )
-    }
-}
-
-@Composable
-private fun CameraTopOverlay(
-    targets: List<SearchTarget>,
-    targetStates: Map<String, FoundFeedbackState>,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val foundCount = targets.count { targetStates[it.id] == FoundFeedbackState.FOUND }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(Color.Black.copy(alpha = 0.62f))
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        TextButton(onClick = onBack) {
-            Text(
-                text = stringResource(R.string.back),
-                color = Color.White,
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = when {
-                    targets.size == 1 && foundCount > 0 -> stringResource(R.string.target_found, targetDisplayText(targets.first()))
-                    targets.size == 1 -> stringResource(R.string.searching_for)
-                    compactTargetStatusStringRes(foundCount, targets.size) == R.string.camera_searching_count ->
-                        stringResource(R.string.camera_searching_count, targets.size)
-                    compactTargetStatusStringRes(foundCount, targets.size) == R.string.camera_all_found ->
-                        stringResource(R.string.camera_all_found, targets.size, targets.size)
-                    else -> stringResource(R.string.camera_found_count, foundCount, targets.size)
-                },
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                modifier = Modifier.testTag("target_match_status"),
-            )
-            if (targets.size == 1 && foundCount == 0) Text(
-                text = targetDisplayText(targets.first()),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.86f),
-            )
-            if (targets.size > 1) Row(Modifier.horizontalScroll(rememberScrollState())) {
-                targets.forEach { target ->
-                    Text(
-                        text = "${if (targetStates[target.id] == FoundFeedbackState.FOUND) "✅" else "○"} ${targetDisplayText(target)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.86f),
-                        maxLines = 1,
-                        modifier = Modifier.padding(end = 10.dp).testTag("target_status_${target.id}"),
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -842,26 +781,25 @@ private fun CameraDebugDetails(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(max = 340.dp)
-            .background(Color.Black.copy(alpha = 0.88f))
             .verticalScroll(rememberScrollState())
-            .padding(12.dp)
+            .padding(ParcelStyle.SpaceMd)
             .testTag("debug_details_panel"),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(ParcelStyle.SpaceXs),
     ) {
-        Text("Debug details · ${targets.size} targets", style = MaterialTheme.typography.titleSmall, color = Color.White)
+        Text("Debug details · ${targets.size} targets", style = MaterialTheme.typography.titleSmall, color = ParcelStyle.OnOverlay)
         if (targets.size > 1) targets.forEach { target ->
             Text(
                 text = "${if (targetStates[target.id] == FoundFeedbackState.FOUND) "✅" else "○"} ${target.displayLabel}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
                 modifier = Modifier.testTag("target_state_${target.id}"),
             )
         }
         if (cameraStatus is CameraStatus.Error) {
-            Text(cameraStatus.message, color = Color.Red)
+            Text(cameraStatus.message, color = ParcelStyle.ErrorOnDark)
         }
         if (ocrErrorMessage != null) {
-            Text(ocrErrorMessage, color = Color.Red, maxLines = 2)
+            Text(ocrErrorMessage, color = ParcelStyle.ErrorOnDark, maxLines = 2)
         }
         Text(
             text = when (cameraStatus) {
@@ -871,7 +809,7 @@ private fun CameraDebugDetails(
                 is CameraStatus.Error -> stringResource(R.string.camera_status_error)
             },
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
+            color = ParcelStyle.OnOverlay,
             modifier = Modifier.testTag("camera_status"),
         )
         if (frameMetadata != null) {
@@ -884,7 +822,7 @@ private fun CameraDebugDetails(
                     frameMetadata.sequence,
                 ),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
                 modifier = Modifier.testTag("frame_metadata"),
             )
         }
@@ -892,13 +830,13 @@ private fun CameraDebugDetails(
             Text(
                 text = "Requested analysis: ${resolution.requested.width} × ${resolution.requested.height}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
             )
             val actual = resolution.selectedByCameraX
             Text(
                 text = "Actual analysis: ${actual?.width ?: "—"} × ${actual?.height ?: "—"}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
             )
         }
         adaptiveResolutionInfo?.let { info ->
@@ -907,28 +845,28 @@ private fun CameraDebugDetails(
                 text = "Resolution: ${if (info.mode == AnalysisResolutionMode.Auto) "AUTO" else "FORCED"} " +
                     "· Tier ${info.tier + 1}/${info.candidates.size} · ${info.state}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
             )
             Text(
                 text = "OCR p50/p90: ${performance?.medianMs ?: "—"}/" +
                     "${performance?.p90Ms ?: "—"} ms · Rate: " +
                     "${performance?.let { "%.1f".format(it.ocrRate) } ?: "—"}/s",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
             )
             Text(
                 text = "Busy: ${performance?.let { "%.0f".format(it.busyRatio * 100) } ?: "—"}% " +
                     "· Frames/OCR: ${performance?.framesReceived ?: "—"}/" +
                     "${performance?.ocrProcessed ?: "—"} · Skip: ${performance?.intervalSkipped ?: "—"}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
             )
         }
         if (matchedOcrText != null) {
             Text(
                 text = stringResource(R.string.target_recognized_content, matchedOcrText),
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
                 maxLines = 2,
                 modifier = Modifier.testTag("target_matched_text"),
             )
@@ -937,7 +875,7 @@ private fun CameraDebugDetails(
             Text(
                 text = stringResource(R.string.target_matching_time, latestMatchingTimeNanos.toRoundedUpMicroseconds()),
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
                 modifier = Modifier.testTag("target_matching_time"),
             )
         }
@@ -948,13 +886,13 @@ private fun CameraDebugDetails(
                 stringResource(R.string.ocr_status_error)
             },
             style = MaterialTheme.typography.titleSmall,
-            color = Color.White,
+            color = ParcelStyle.OnOverlay,
             modifier = Modifier.testTag("ocr_status"),
         )
         Text(
             text = stringResource(R.string.ocr_latest_text, latestOcrText ?: stringResource(R.string.ocr_no_text_yet)),
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White,
+            color = ParcelStyle.OnOverlay,
             maxLines = 2,
             modifier = Modifier.testTag("ocr_latest_text"),
         )
@@ -962,24 +900,24 @@ private fun CameraDebugDetails(
             Text(
                 text = stringResource(R.string.ocr_processing_time, latestOcrProcessingTimeMs),
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White,
+                color = ParcelStyle.OnOverlay,
                 modifier = Modifier.testTag("ocr_processing_time"),
             )
         }
         Text(
             text = stringResource(R.string.ocr_processed_count, ocrProcessedCount),
             style = MaterialTheme.typography.bodySmall,
-            color = Color.White,
+            color = ParcelStyle.OnOverlay,
             modifier = Modifier.testTag("ocr_processed_count"),
         )
         benchmarkSummary?.let { summary ->
             val style = MaterialTheme.typography.labelSmall
-            Text("Segment: ${summary.id} · ${summary.durationSeconds.toInt()} s", color = Color.White, style = style)
-            Text("Targets/labels: ${summary.targetCount}/${summary.visibleLabelCount ?: "—"} · Unique ${summary.uniqueTargetsFound}", color = Color.White, style = style)
-            Text("OCR: ${summary.ocrProcessed} · ${"%.1f".format(summary.actualOcrRate)}/s · p50/p90 ${summary.ocrProcessing?.median?.toInt() ?: "—"}/${summary.ocrProcessing?.p90 ?: "—"} ms", color = Color.White, style = style)
-            Text("Matcher p50/p90: ${summary.matchingProcessingMicros?.median?.toInt() ?: "—"}/${summary.matchingProcessingMicros?.p90 ?: "—"} µs", color = Color.White, style = style)
-            Text("Match/no-match: ${summary.matchCount}/${summary.noMatchCount} · Busy ${"%.1f".format(summary.busyRatio * 100)}%", color = Color.White, style = style)
-            Text("Failures ${summary.ocrFailures} · Camera errors ${summary.cameraErrorEvents} · Visible box age ${summary.visibleBoxAge?.median?.toInt() ?: "—"} ms", color = Color.White, style = style)
+            Text("Segment: ${summary.id} · ${summary.durationSeconds.toInt()} s", color = ParcelStyle.OnOverlay, style = style)
+            Text("Targets/labels: ${summary.targetCount}/${summary.visibleLabelCount ?: "—"} · Unique ${summary.uniqueTargetsFound}", color = ParcelStyle.OnOverlay, style = style)
+            Text("OCR: ${summary.ocrProcessed} · ${"%.1f".format(summary.actualOcrRate)}/s · p50/p90 ${summary.ocrProcessing?.median?.toInt() ?: "—"}/${summary.ocrProcessing?.p90 ?: "—"} ms", color = ParcelStyle.OnOverlay, style = style)
+            Text("Matcher p50/p90: ${summary.matchingProcessingMicros?.median?.toInt() ?: "—"}/${summary.matchingProcessingMicros?.p90 ?: "—"} µs", color = ParcelStyle.OnOverlay, style = style)
+            Text("Match/no-match: ${summary.matchCount}/${summary.noMatchCount} · Busy ${"%.1f".format(summary.busyRatio * 100)}%", color = ParcelStyle.OnOverlay, style = style)
+            Text("Failures ${summary.ocrFailures} · Camera errors ${summary.cameraErrorEvents} · Visible box age ${summary.visibleBoxAge?.median?.toInt() ?: "—"} ms", color = ParcelStyle.OnOverlay, style = style)
         }
     }
 }
@@ -993,33 +931,32 @@ private fun BenchmarkResultHistoryPanel(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(max = 400.dp)
-            .background(Color.Black.copy(alpha = 0.9f))
             .verticalScroll(rememberScrollState())
-            .padding(12.dp)
+            .padding(ParcelStyle.SpaceMd)
             .testTag("benchmark_results_panel"),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(ParcelStyle.SpaceSm),
     ) {
-        Text("Recent Benchmark Results (${entries.size}/20)", color = Color.White)
+        Text("Recent Benchmark Results (${entries.size}/20)", color = ParcelStyle.OnOverlay)
         if (entries.isEmpty()) {
-            Text("No completed segments yet", color = Color.White)
+            Text("No completed segments yet", color = ParcelStyle.OnOverlay)
         }
         entries.forEach { entry ->
             val style = MaterialTheme.typography.labelSmall
             val timestamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 .format(Date(entry.timestampEpochMs))
-            Text("${entry.scenario} · ${entry.type} · $timestamp", color = Color.White, style = style)
+            Text("${entry.scenario} · ${entry.type} · $timestamp", color = ParcelStyle.OnOverlay, style = style)
             Text("ID ${entry.segmentId} · ${entry.durationMs / 1_000}s · Targets ${entry.targetCount}" +
-                " · Fixture labels ${entry.fixtureLabelCount ?: "—"}", color = Color.White, style = style)
+                " · Fixture labels ${entry.fixtureLabelCount ?: "—"}", color = ParcelStyle.OnOverlay, style = style)
             Text("OCR ${entry.ocrProcessed} · ${"%.1f".format(entry.ocrRate)}/s" +
                 " · p50/p90 ${entry.ocrP50Ms?.toInt() ?: "—"}/${entry.ocrP90Ms ?: "—"} ms",
-                color = Color.White, style = style)
+                color = ParcelStyle.OnOverlay, style = style)
             Text("Matcher p50/p90 ${entry.matcherP50Us?.toInt() ?: "—"}/${entry.matcherP90Us ?: "—"} µs" +
-                " · Unique ${entry.uniqueTargetsFound}", color = Color.White, style = style)
+                " · Unique ${entry.uniqueTargetsFound}", color = ParcelStyle.OnOverlay, style = style)
             Text("Busy ${"%.1f".format(entry.busyRatio * 100)}% · Failures ${entry.ocrFailures}" +
-                " · Camera errors ${entry.cameraErrors}", color = Color.White, style = style)
+                " · Camera errors ${entry.cameraErrors}", color = ParcelStyle.OnOverlay, style = style)
             Text("${entry.resolutionMode} Tier ${entry.tier?.plus(1) ?: "—"} · " +
                 "${entry.analysisWidth ?: "—"}×${entry.analysisHeight ?: "—"}",
-                color = Color.White, style = style)
+                color = ParcelStyle.OnOverlay, style = style)
         }
     }
 }

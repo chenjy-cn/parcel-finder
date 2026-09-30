@@ -10,6 +10,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ParcelFinderViewModelFeedbackTest {
+    @Test fun emptyTargetListCannotStartMeaninglessCameraSearch() {
+        val viewModel = ParcelFinderViewModel(SavedStateHandle())
+        assertFalse(viewModel.startSearching())
+        assertEquals(ParcelFinderDestination.HOME, viewModel.destination)
+        assertTrue(viewModel.startPhotoSearching())
+        assertFalse(viewModel.startCameraSearchFromImport())
+        assertEquals(ParcelFinderDestination.PHOTO_SEARCH, viewModel.destination)
+    }
+
     @Test
     fun restoredSearchSessionDoesNotRepeatFoundFeedback() {
         val savedState = SavedStateHandle()
