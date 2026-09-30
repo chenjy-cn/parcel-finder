@@ -60,6 +60,7 @@ private sealed interface ScreenshotUiState {
     data class Processing(val index: Int, val total: Int) : ScreenshotUiState
     data class Review(
         val candidates: List<PickupCodeCandidate>,
+        val importCandidates: List<PickupCodeCandidate>,
         val selected: Set<String>,
         val latinDiagnostics: OcrResult? = null,
         val chineseDiagnostics: OcrResult? = null,
@@ -88,7 +89,7 @@ fun PhotoSearchScreen(
     sharedImageRequest: SharedImageBatchRequest?,
     onSharedImageRequestConsumed: (Long) -> Unit,
     onScreenshotPickerChosen: () -> Unit,
-    onAddCandidates: (List<String>) -> ImportedTargetsResult,
+    onAddCandidates: (List<PickupCodeCandidate>) -> ImportedTargetsResult,
     onStartCameraSearch: () -> Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -179,7 +180,11 @@ fun PhotoSearchScreen(
                 )
                 return@launch
             }
-            val candidates = mergeBatchCandidates(result.successes.map { it.second.candidates })
+            val candidateGroups = result.successes.map { it.second.candidates }
+            val candidates = mergeBatchCandidates(candidateGroups)
+            // Keep same-confidence per-image Shelf evidence for Add, without altering the
+            // Phase 11B global Candidate Merge or presenting duplicate Camera Targets.
+            val importCandidates = batchImportEvidence(candidateGroups, candidates)
             val single = result.successes.singleOrNull()?.second?.singleImageDiagnostics
             val sources = if (BuildConfig.DEBUG) buildMap {
                 result.successes.forEach { (index, image) ->
@@ -193,6 +198,7 @@ fun PhotoSearchScreen(
             } else emptyMap()
             state = ScreenshotUiState.Review(
                 candidates = candidates,
+                importCandidates = importCandidates,
                 selected = candidates.filter { it.confidence == ExtractionConfidence.HIGH }
                     .map { it.targetCode }.toSet(),
                 latinDiagnostics = single?.latinOcr,
@@ -347,6 +353,10 @@ fun PhotoSearchScreen(
                                     if (candidate.confidence == ExtractionConfidence.POSSIBLE) {
                                         Text("Possible pickup code · 请人工确认", style = MaterialTheme.typography.bodySmall)
                                     }
+                                    if (current.importCandidates.filter { it.targetCode == candidate.targetCode }
+                                            .map { it.shelfHint }.distinct().size > 1) {
+                                        Text("⚠ Shelf conflict · 请核对货架", style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                             }
                         }
@@ -354,8 +364,7 @@ fun PhotoSearchScreen(
                     if (current.importResult == null) {
                         Button(
                             onClick = {
-                                val selected = current.candidates.map { it.targetCode }
-                                    .filter { it in current.selected }
+                                val selected = current.importCandidates.filter { it.targetCode in current.selected }
                                 state = current.copy(importResult = onAddCandidates(selected))
                             },
                             enabled = current.selected.isNotEmpty(),
@@ -363,7 +372,8 @@ fun PhotoSearchScreen(
                         ) { Text("Add to Targets") }
                     } else {
                         val result = current.importResult
-                        Text("已添加 ${result.added} · 已存在 ${result.duplicates} · 超过 20 个上限 ${result.limitReached}")
+                        Text("已添加 ${result.added} · 补充货架 ${result.enriched} · 货架冲突 ${result.shelfConflicts} · " +
+                            "已存在 ${result.duplicates} · 超过 20 个上限 ${result.limitReached}")
                         Button(
                             onClick = { onStartCameraSearch() },
                             modifier = Modifier.fillMaxWidth().testTag("start_camera_after_import"),

@@ -3,6 +3,7 @@ package com.example.parcelfinder.ui
 import androidx.lifecycle.SavedStateHandle
 import com.example.parcelfinder.domain.feedback.FoundFeedbackState
 import com.example.parcelfinder.domain.pickup.TargetAddResult
+import com.example.parcelfinder.domain.pickup.PickupCodeCandidate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -81,7 +82,8 @@ class ParcelFinderViewModelFeedbackTest {
         assertTrue(first.startPhotoSearching())
         assertEquals(ParcelFinderDestination.PHOTO_SEARCH, first.destination)
         assertTrue(first.targets.isEmpty())
-        assertEquals(ImportedTargetsResult(1, 0, 0), first.addImportedTargets(listOf("6011")))
+        assertEquals(ImportedTargetsResult(1, 0, 0),
+            first.addImportedTargets(listOf(PickupCodeCandidate("6011", "6011"))))
 
         val restored = ParcelFinderViewModel(handle)
         assertEquals(ParcelFinderDestination.PHOTO_SEARCH, restored.destination)
@@ -94,7 +96,8 @@ class ParcelFinderViewModelFeedbackTest {
     @Test fun screenshotImportReusesDuplicateHandling() {
         val viewModel = ParcelFinderViewModel(SavedStateHandle())
         viewModel.startPhotoSearching()
-        assertEquals(ImportedTargetsResult(2, 1, 0), viewModel.addImportedTargets(listOf("6011", "7252", "6011", " 6011 ")))
+        assertEquals(ImportedTargetsResult(2, 1, 0), viewModel.addImportedTargets(
+            listOf("6011", "7252", "6011", " 6011 ").map { PickupCodeCandidate(it, it) }))
         assertEquals(listOf("6011", "7252"), viewModel.targets.map { it.code })
     }
 
@@ -102,7 +105,8 @@ class ParcelFinderViewModelFeedbackTest {
         val viewModel = ParcelFinderViewModel(SavedStateHandle())
         viewModel.startPhotoSearching()
         val codes = (1000..1021).map(Int::toString)
-        assertEquals(ImportedTargetsResult(20, 0, 2), viewModel.addImportedTargets(codes))
+        assertEquals(ImportedTargetsResult(20, 0, 2),
+            viewModel.addImportedTargets(codes.map { PickupCodeCandidate(it, it) }))
         assertEquals(20, viewModel.targets.size)
     }
 
@@ -110,7 +114,7 @@ class ParcelFinderViewModelFeedbackTest {
         val viewModel = ParcelFinderViewModel(SavedStateHandle())
         viewModel.updatePickupCode("9999")
         viewModel.startPhotoSearching()
-        viewModel.addImportedTargets(listOf("6011"))
+        viewModel.addImportedTargets(listOf(PickupCodeCandidate("6011", "6011")))
         assertTrue(viewModel.startCameraSearchFromImport())
         assertEquals(ParcelFinderDestination.SEARCH, viewModel.destination)
         assertEquals(listOf("6011"), viewModel.targets.map { it.code })

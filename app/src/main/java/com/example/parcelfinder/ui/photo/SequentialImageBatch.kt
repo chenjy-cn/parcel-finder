@@ -41,3 +41,12 @@ internal class SequentialImageBatch<I, O>(private val elapsedMs: () -> Long) {
 
 internal fun mergeBatchCandidates(groups: List<List<PickupCodeCandidate>>): List<PickupCodeCandidate> =
     ScreenshotCandidateMerger.merge(*groups.toTypedArray())
+
+/** Keep equal-strength Shelf evidence for confirmation; a weaker POSSIBLE cannot override HIGH. */
+internal fun batchImportEvidence(
+    groups: List<List<PickupCodeCandidate>>,
+    merged: List<PickupCodeCandidate>,
+): List<PickupCodeCandidate> {
+    val confidenceByCode = merged.associate { it.targetCode to it.confidence }
+    return groups.flatten().filter { it.confidence == confidenceByCode[it.targetCode] }.distinct()
+}

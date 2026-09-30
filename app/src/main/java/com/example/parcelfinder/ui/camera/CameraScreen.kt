@@ -785,10 +785,10 @@ private fun CameraTopOverlay(
                 color = Color.White,
             )
         }
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = when {
-                    targets.size == 1 && foundCount > 0 -> stringResource(R.string.target_found, targets.first().code)
+                    targets.size == 1 && foundCount > 0 -> stringResource(R.string.target_found, targets.first().displayLabel)
                     targets.size == 1 -> stringResource(R.string.searching_for)
                     else -> compactTargetStatusText(foundCount, targets.size)
                 },
@@ -797,10 +797,21 @@ private fun CameraTopOverlay(
                 modifier = Modifier.testTag("target_match_status"),
             )
             if (targets.size == 1 && foundCount == 0) Text(
-                text = targets.first().code,
+                text = targets.first().displayLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.86f),
             )
+            if (targets.size > 1) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                targets.forEach { target ->
+                    Text(
+                        text = "${if (targetStates[target.id] == FoundFeedbackState.FOUND) "✅" else "○"} ${target.displayLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.86f),
+                        maxLines = 1,
+                        modifier = Modifier.padding(end = 10.dp).testTag("target_status_${target.id}"),
+                    )
+                }
+            }
         }
     }
 }
@@ -835,7 +846,7 @@ private fun CameraDebugDetails(
         Text("Debug details · ${targets.size} targets", style = MaterialTheme.typography.titleSmall, color = Color.White)
         if (targets.size > 1) targets.forEach { target ->
             Text(
-                text = "${if (targetStates[target.id] == FoundFeedbackState.FOUND) "✅" else "○"} ${target.code}",
+                text = "${if (targetStates[target.id] == FoundFeedbackState.FOUND) "✅" else "○"} ${target.displayLabel}",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
                 modifier = Modifier.testTag("target_state_${target.id}"),

@@ -67,6 +67,8 @@ fun HomeScreen(
         showValidation = true
         listMessage = when (onAddTarget()) {
             TargetAddResult.ADDED -> null
+            TargetAddResult.ENRICHED -> "已补充货架信息"
+            TargetAddResult.SHELF_CONFLICT -> "货架信息冲突，请核对原短信"
             TargetAddResult.EMPTY -> "请输入取件码"
             TargetAddResult.INVALID -> "只支持数字和普通连字符"
             TargetAddResult.DUPLICATE -> "该取件码已添加"
@@ -169,7 +171,7 @@ private fun HomeContent(
                 Text("目标列表 (${targets.size}/${SearchTargetList.MAX_TARGETS})")
                 targets.forEach { target ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(target.code, modifier = Modifier.weight(1f).testTag("target_${target.id}"))
+                        Text(target.displayLabel, modifier = Modifier.weight(1f).testTag("target_${target.id}"))
                         TextButton(onClick = { onRemoveTarget(target.id) }) { Text("删除") }
                     }
                 }

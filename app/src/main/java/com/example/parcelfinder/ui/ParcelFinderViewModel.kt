@@ -10,6 +10,8 @@ import com.example.parcelfinder.domain.feedback.FoundFeedbackState
 import com.example.parcelfinder.domain.feedback.MultiTargetFoundFeedback
 import com.example.parcelfinder.domain.pickup.SearchTarget
 import com.example.parcelfinder.domain.pickup.SearchTargetList
+import com.example.parcelfinder.domain.pickup.SearchTargetSavedStateCodec
+import com.example.parcelfinder.domain.pickup.PickupCodeCandidate
 import com.example.parcelfinder.domain.pickup.TargetAddResult
 
 enum class ParcelFinderDestination { HOME, SEARCH, PHOTO_SEARCH }
@@ -22,6 +24,8 @@ data class ImportedTargetsResult(
     val added: Int,
     val duplicates: Int,
     val limitReached: Int,
+    val enriched: Int = 0,
+    val shelfConflicts: Int = 0,
 )
 
 /** 只持久化目标与反馈状态；Camera、OCR 与 Preview 坐标框在恢复后重新创建。 */
@@ -134,24 +138,28 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
         persistScreenshotEntryMode(ScreenshotEntryMode.PICKER)
     }
 
-    /** 仅在用户确认后写入目标列表；沿用 SearchTargetList 的规范化、去重和 20 个上限。 */
-    fun addImportedTargets(codes: List<String>): ImportedTargetsResult {
+    /** 仅在用户确认后写入目标列表；Shelf metadata does not change Camera identity. */
+    fun addImportedTargets(candidates: List<PickupCodeCandidate>): ImportedTargetsResult {
         if (destination != ParcelFinderDestination.PHOTO_SEARCH) return ImportedTargetsResult(0, 0, 0)
         var updated = targets
         var added = 0
         var duplicates = 0
         var limitReached = 0
-        codes.distinct().forEach { code ->
-            val (next, result) = SearchTargetList.add(updated, code)
+        var enriched = 0
+        var shelfConflicts = 0
+        candidates.distinct().forEach { candidate ->
+            val (next, result) = SearchTargetList.add(updated, candidate.targetCode, candidate.shelfHint)
             when (result) {
                 TargetAddResult.ADDED -> { updated = next; added++ }
+                TargetAddResult.ENRICHED -> { updated = next; enriched++ }
+                TargetAddResult.SHELF_CONFLICT -> { updated = next; shelfConflicts++ }
                 TargetAddResult.DUPLICATE -> duplicates++
                 TargetAddResult.LIMIT_REACHED -> limitReached++
                 else -> Unit // Extraction is conservative; invalid codes cannot be imported.
             }
         }
-        if (added > 0) { targets = updated; saveTargets() }
-        return ImportedTargetsResult(added, duplicates, limitReached)
+        if (updated != targets) { targets = updated; saveTargets() }
+        return ImportedTargetsResult(added, duplicates, limitReached, enriched, shelfConflicts)
     }
 
     /** 已确认的截图目标直接进入 Camera，不把 Home 中未提交的草稿意外加入列表。 */
@@ -208,12 +216,26 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
 
     private fun saveTargets() {
         savedStateHandle[KEY_TARGET_CODES] = ArrayList(targets.map { it.code })
+        savedStateHandle[KEY_TARGET_RECORDS] = ArrayList(targets.map(SearchTargetSavedStateCodec::encode))
     }
 
     private fun restoreTargets(): List<SearchTarget> {
-        val saved = savedStateHandle.get<ArrayList<String>>(KEY_TARGET_CODES)
-        if (saved != null) return saved.distinct().take(SearchTargetList.MAX_TARGETS)
-            .map { SearchTarget(it, it) }
+        val records = savedStateHandle.get<Any>(KEY_TARGET_RECORDS) as? List<*>
+        if (records != null) {
+            val restored = records.filterIsInstance<String>()
+                .mapNotNull(SearchTargetSavedStateCodec::decode)
+                .distinctBy(SearchTarget::id).take(SearchTargetList.MAX_TARGETS)
+            if (restored.isNotEmpty() || records.isEmpty()) return restored
+        }
+        // Upgrade the pre-12A primitive code list (or an in-memory legacy SearchTarget list).
+        val saved = savedStateHandle.get<Any>(KEY_TARGET_CODES) as? List<*>
+        if (saved != null) return saved.mapNotNull { item ->
+            when (item) {
+                is String -> SearchTargetList.add(emptyList(), item).first.firstOrNull()
+                is SearchTarget -> SearchTargetSavedStateCodec.decode(SearchTargetSavedStateCodec.encode(item))
+                else -> null
+            }
+        }.distinctBy(SearchTarget::id).take(SearchTargetList.MAX_TARGETS)
         // 旧版本只有一个 pickupCode；仅在已有 Search Session 时迁移，Home 保持草稿。
         val oldCode = savedStateHandle.get<String>(KEY_PICKUP_CODE).orEmpty()
         return if (destination == ParcelFinderDestination.SEARCH) {
@@ -259,6 +281,7 @@ class ParcelFinderViewModel(private val savedStateHandle: SavedStateHandle) : Vi
         const val KEY_SCREENSHOT_ENTRY_MODE = "screenshot_entry_mode"
         const val KEY_PICKUP_CODE = "pickup_code"
         const val KEY_TARGET_CODES = "target_codes"
+        const val KEY_TARGET_RECORDS = "target_records_v1"
         const val KEY_CAMERA_PERMISSION_REQUESTED = "camera_permission_requested"
         const val KEY_SEARCH_SESSION_ID = "search_session_id"
         const val KEY_FEEDBACK_SNAPSHOTS = "multi_target_feedback"

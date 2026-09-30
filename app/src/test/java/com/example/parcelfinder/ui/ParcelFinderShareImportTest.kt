@@ -2,6 +2,7 @@ package com.example.parcelfinder.ui
 
 import androidx.lifecycle.SavedStateHandle
 import com.example.parcelfinder.domain.pickup.TargetAddResult
+import com.example.parcelfinder.domain.pickup.PickupCodeCandidate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -74,11 +75,12 @@ class ParcelFinderShareImportTest {
         vm.addTarget()
         vm.startSharedImageBatch(listOf("content://example/image"))
         assertEquals(ImportedTargetsResult(2, 1, 0),
-            vm.addImportedTargets(listOf("2432", "4012", "3103")))
+            vm.addImportedTargets(listOf("2432", "4012", "3103").map { PickupCodeCandidate(it, it) }))
         assertEquals(listOf("2432", "4012", "3103"), vm.targets.map { it.code })
 
         val rest = (1000..1018).map(Int::toString)
-        assertEquals(ImportedTargetsResult(17, 0, 2), vm.addImportedTargets(rest))
+        assertEquals(ImportedTargetsResult(17, 0, 2),
+            vm.addImportedTargets(rest.map { PickupCodeCandidate(it, it) }))
         assertEquals(20, vm.targets.size)
     }
 }
