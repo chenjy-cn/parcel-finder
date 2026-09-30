@@ -27,7 +27,7 @@ class ParcelFinderFlowTest {
     @Test
     fun cameraCanReceiveFramesAndRecoverAcrossLifecycleChanges() {
         composeRule.onNodeWithTag("pickup_code_input").performTextInput("2432")
-        composeRule.onNodeWithText("Camera Search").performClick()
+        composeRule.onNodeWithTag("camera_search_button").performClick()
 
         composeRule.onNodeWithTag("target_match_status").assertIsDisplayed()
         val frameBeforeBackground = waitForCameraFrame()
@@ -38,10 +38,10 @@ class ParcelFinderFlowTest {
         waitForCameraFrame(previousFrameText = frameBeforeBackground)
         waitForOcrFrame(previousOcrText = ocrBeforeBackground)
 
-        composeRule.onNodeWithText("Back").performClick()
-        composeRule.onNodeWithText("Parcel Finder").assertIsDisplayed()
+        composeRule.onNodeWithText("返回").performClick()
+        composeRule.onNodeWithText("快递找件").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Camera Search").performClick()
+        composeRule.onNodeWithTag("camera_search_button").performClick()
         composeRule.onNodeWithTag("target_match_status").assertIsDisplayed()
         waitForCameraFrame()
         waitForOcrFrame()
@@ -51,7 +51,7 @@ class ParcelFinderFlowTest {
     @Test
     fun searchSessionSurvivesActivityRecreation() {
         composeRule.onNodeWithTag("pickup_code_input").performTextInput("2432")
-        composeRule.onNodeWithText("Camera Search").performClick()
+        composeRule.onNodeWithTag("camera_search_button").performClick()
         waitForCameraFrame()
         waitForOcrFrame()
 
@@ -69,7 +69,7 @@ class ParcelFinderFlowTest {
         composeRule.onNodeWithTag("add_target").performClick()
         composeRule.onNodeWithTag("pickup_code_input").performTextInput("5821")
         composeRule.onNodeWithTag("add_target").performClick()
-        composeRule.onNodeWithText("Camera Search").performClick()
+        composeRule.onNodeWithTag("camera_search_button").performClick()
         composeRule.onNodeWithTag("debug_details_panel").assertDoesNotExist()
         openDebugDetails()
         composeRule.onNodeWithTag("target_state_2432").assertIsDisplayed()
@@ -79,7 +79,7 @@ class ParcelFinderFlowTest {
         openDebugDetails()
         composeRule.onNodeWithTag("target_state_2432").assertIsDisplayed()
         composeRule.onNodeWithTag("target_state_5821").assertIsDisplayed()
-        composeRule.onNodeWithText("Back").performClick()
+        composeRule.onNodeWithText("返回").performClick()
         composeRule.onNodeWithTag("target_2432").assertIsDisplayed()
         composeRule.onNodeWithTag("target_5821").assertIsDisplayed()
     }

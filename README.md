@@ -68,6 +68,7 @@ Parcel Finder 用于解决快递驿站中包裹数量较多、用户难以快速
 - Phase 11A：✅ Screenshot Pickup Code Import V1；截图专用 Bundled Latin + Chinese OCR Ensemble 已通过多张真实短信截图人工验证，包括此前困难的中文多短信场景；原 Latin-only R1–R4 失败记录保留为历史证据。未知新格式仍需按真实样本扩展。
 - Phase 11B：✅ Share Screenshot(s) to ParcelFinder V1；Huawei P40 Pro／Huawei Gallery 单图与多图 Share 的 M1–M7 人工测试全部 PASS。一次 1–10 张，串行复用 Phase 11A OCR，统一候选去重／确认；原单图 Share 与 Photo Picker 入口保留。尚未人工验证所有 Android 厂商的 Share Sheet。
 - Phase 12A：✅ Shelf-aware Targets V1 完成；Huawei P40 Pro 人工 SA1–SA6 全部 PASS。截图／多图分享确认后的短 Shelf Hint 随 Target 保留，手动目标继续无 Shelf，同码导入可补全 Shelf，Home／Camera／Back 后不丢失；Camera 仍只按取件码搜索。`MAX_TARGETS = 20`；同码不同 Shelf 的 V1 限制仍为一个 Camera Target 并提示冲突。详见 [PHASE12A_SHELF_AWARE_TARGETS.md](PHASE12A_SHELF_AWARE_TARGETS.md)。
+- Phase 12B：✅ Chinese UX & IME-friendly UI V1 完成；Huawei P40 Pro 人工 UX1–UX8 全部 PASS。Home 主要操作在键盘展开时仍可点击，最多 20 个目标时列表可滚动；正式 Home／Camera／截图导入／分享确认文案以简体中文呈现，用户可见名称为“快递找件”。保持 `KeyboardType.Text`，不改 OCR、Camera、Share 或 Shelf Target 算法。详见 [PHASE12B_CHINESE_UX.md](PHASE12B_CHINESE_UX.md)。
 
 Phase 1 已完成以下内容：
 

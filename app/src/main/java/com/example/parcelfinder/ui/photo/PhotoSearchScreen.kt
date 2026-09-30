@@ -34,9 +34,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.parcelfinder.BuildConfig
+import com.example.parcelfinder.R
 import com.example.parcelfinder.domain.pickup.CandidateDiagnostic
 import com.example.parcelfinder.domain.pickup.ExtractionConfidence
 import com.example.parcelfinder.domain.pickup.PickupCodeCandidate
@@ -71,7 +75,7 @@ private sealed interface ScreenshotUiState {
         val batch: ImageBatchOutcome<ImageImportResult>? = null,
         val importResult: ImportedTargetsResult? = null,
     ) : ScreenshotUiState
-    data class Failure(val message: String) : ScreenshotUiState
+    data class Failure(val messageRes: Int) : ScreenshotUiState
 }
 
 private data class ImageImportResult(
@@ -174,9 +178,9 @@ fun PhotoSearchScreen(
             if (!requestGate.isCurrent(selectedRequest)) return@launch
             if (result.successes.isEmpty()) {
                 state = ScreenshotUiState.Failure(
-                    if (shared && uris.size > 1) "Unable to open shared images"
-                    else if (shared) "Unable to open shared image"
-                    else "图片读取或识别失败，请重新选择",
+                    if (shared && uris.size > 1) R.string.photo_shared_images_error
+                    else if (shared) R.string.photo_shared_image_error
+                    else R.string.photo_image_error,
                 )
                 return@launch
             }
@@ -228,7 +232,7 @@ fun PhotoSearchScreen(
 
     LaunchedEffect(Unit) {
         if (entryMode == ScreenshotEntryMode.PICKER) selectScreenshot()
-        else if (sharedImageRequest == null) state = ScreenshotUiState.Failure("Unable to open shared image")
+        else if (sharedImageRequest == null) state = ScreenshotUiState.Failure(R.string.photo_shared_image_error)
     }
 
     LaunchedEffect(sharedImageRequest?.id) {
@@ -238,27 +242,30 @@ fun PhotoSearchScreen(
         val selectedRequest = beginImageRequest()
         val uris = try { request.uriStrings.map(Uri::parse) } catch (_: RuntimeException) { emptyList() }
         when {
-            request.tooMany -> state = ScreenshotUiState.Failure("You can import up to 10 images at a time.")
-            uris.isEmpty() -> state = ScreenshotUiState.Failure("Unable to open shared image")
+            request.tooMany -> state = ScreenshotUiState.Failure(R.string.photo_too_many_images)
+            uris.isEmpty() -> state = ScreenshotUiState.Failure(R.string.photo_shared_image_error)
             else -> processImages(uris, selectedRequest, shared = true)
         }
     }
 
     Column(modifier = modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, modifier = Modifier.testTag("photo_back")) { Text("Back") }
-            Text("Import Screenshot", style = MaterialTheme.typography.titleLarge)
+            TextButton(onClick = onBack, modifier = Modifier.testTag("photo_back")) {
+                Text(stringResource(R.string.back))
+            }
+            Text(stringResource(R.string.photo_title), style = MaterialTheme.typography.titleLarge)
         }
         when (val current = state) {
-            ScreenshotUiState.Empty -> Text("请选择短信截图", modifier = Modifier.testTag("photo_status"))
-            ScreenshotUiState.Loading -> Text("正在读取截图…", modifier = Modifier.testTag("photo_status"))
+            ScreenshotUiState.Empty -> Text(stringResource(R.string.photo_choose_prompt), modifier = Modifier.testTag("photo_status"))
+            ScreenshotUiState.Loading -> Text(stringResource(R.string.photo_loading), modifier = Modifier.testTag("photo_status"))
             is ScreenshotUiState.Processing -> Text(
-                if (current.total > 1) "Processing images ${current.index} / ${current.total}"
-                else "正在离线识别…", modifier = Modifier.testTag("photo_status"))
-            is ScreenshotUiState.Failure -> Text(current.message, modifier = Modifier.testTag("photo_status"))
+                if (current.total > 1) stringResource(R.string.photo_processing_images, current.index, current.total)
+                else stringResource(R.string.photo_recognizing), modifier = Modifier.testTag("photo_status"))
+            is ScreenshotUiState.Failure -> Text(stringResource(current.messageRes), modifier = Modifier.testTag("photo_status"))
             is ScreenshotUiState.Review -> {
                 current.batch?.takeIf { it.failedCount > 0 || it.successes.size > 1 }?.let { batch ->
-                    Text("${batch.successes.size} of ${batch.successes.size + batch.failedCount} images processed successfully")
+                    Text(stringResource(R.string.photo_batch_success, batch.successes.size,
+                        batch.successes.size + batch.failedCount))
                 }
                 if (BuildConfig.DEBUG) current.batch?.let { batch ->
                     Text("Batch: ${batch.successes.size + batch.failedCount} images · ${batch.totalMs} ms · " +
@@ -267,8 +274,8 @@ fun PhotoSearchScreen(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 Text(
-                    if (current.candidates.isEmpty()) "No pickup codes found · 未发现符合规则的取件码"
-                    else "识别到 ${current.candidates.size} 个取件码，请确认",
+                    if (current.candidates.isEmpty()) stringResource(R.string.photo_no_codes)
+                    else stringResource(R.string.photo_found_codes, current.candidates.size),
                     modifier = Modifier.testTag("photo_status"),
                 )
                 if (BuildConfig.DEBUG && (current.latinDiagnostics != null || current.chineseDiagnostics != null)) {
@@ -332,9 +339,16 @@ fun PhotoSearchScreen(
                                 modifier = Modifier.fillMaxWidth().testTag("candidate_${candidate.targetCode}"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                val selectDescription = if (candidate.shelfHint.isBlank()) {
+                                    stringResource(R.string.photo_select_candidate, candidate.targetCode)
+                                } else {
+                                    stringResource(R.string.photo_select_candidate_shelf,
+                                        candidate.targetCode, candidate.shelfHint)
+                                }
                                 Checkbox(
                                     checked = candidate.targetCode in current.selected,
                                     enabled = current.importResult == null,
+                                    modifier = Modifier.semantics { contentDescription = selectDescription },
                                     onCheckedChange = { checked ->
                                         state = current.copy(selected = if (checked) {
                                             current.selected + candidate.targetCode
@@ -345,17 +359,19 @@ fun PhotoSearchScreen(
                                 )
                                 Column {
                                     Text(candidate.targetCode, style = MaterialTheme.typography.titleMedium)
-                                    Text("Shelf ${candidate.shelfHint} · ${candidate.fullCode}",
-                                        style = MaterialTheme.typography.bodySmall)
+                                    candidate.shelfHint.takeIf(String::isNotBlank)?.let { shelf ->
+                                        Text(stringResource(R.string.photo_shelf_detail, shelf, candidate.fullCode),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
                                     if (BuildConfig.DEBUG) current.candidateSources[candidate.targetCode]?.let { source ->
                                         Text("OCR: $source", style = MaterialTheme.typography.bodySmall)
                                     }
                                     if (candidate.confidence == ExtractionConfidence.POSSIBLE) {
-                                        Text("Possible pickup code · 请人工确认", style = MaterialTheme.typography.bodySmall)
+                                        Text(stringResource(R.string.photo_possible_code), style = MaterialTheme.typography.bodySmall)
                                     }
                                     if (current.importCandidates.filter { it.targetCode == candidate.targetCode }
                                             .map { it.shelfHint }.distinct().size > 1) {
-                                        Text("⚠ Shelf conflict · 请核对货架", style = MaterialTheme.typography.bodySmall)
+                                        Text(stringResource(R.string.photo_shelf_conflict), style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             }
@@ -369,15 +385,15 @@ fun PhotoSearchScreen(
                             },
                             enabled = current.selected.isNotEmpty(),
                             modifier = Modifier.fillMaxWidth().testTag("add_imported_targets"),
-                        ) { Text("Add to Targets") }
+                        ) { Text(stringResource(R.string.photo_add_targets)) }
                     } else {
                         val result = current.importResult
-                        Text("已添加 ${result.added} · 补充货架 ${result.enriched} · 货架冲突 ${result.shelfConflicts} · " +
-                            "已存在 ${result.duplicates} · 超过 20 个上限 ${result.limitReached}")
+                        Text(stringResource(R.string.photo_import_result, result.added, result.enriched,
+                            result.shelfConflicts, result.duplicates, result.limitReached))
                         Button(
                             onClick = { onStartCameraSearch() },
                             modifier = Modifier.fillMaxWidth().testTag("start_camera_after_import"),
-                        ) { Text("Start Camera Search") }
+                        ) { Text(stringResource(R.string.photo_start_camera)) }
                     }
                 }
             }
@@ -388,7 +404,7 @@ fun PhotoSearchScreen(
         Button(
             onClick = { selectScreenshot(fromUserAction = true) },
             modifier = Modifier.fillMaxWidth().testTag("photo_change_photo"),
-        ) { Text("Choose another screenshot") }
+        ) { Text(stringResource(R.string.photo_choose_another)) }
     }
 }
 

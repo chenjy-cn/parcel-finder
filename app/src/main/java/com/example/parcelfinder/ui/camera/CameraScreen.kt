@@ -89,6 +89,7 @@ import com.example.parcelfinder.domain.pickup.SearchTarget
 import com.example.parcelfinder.domain.pickup.SearchTargetList
 import com.example.parcelfinder.ocr.OcrEngine
 import com.example.parcelfinder.ocr.OcrResult
+import com.example.parcelfinder.ui.targetDisplayText
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
@@ -561,7 +562,7 @@ private fun CameraPreviewContent(
             )
         } else if (cameraStatus is CameraStatus.Error || ocrErrorMessage != null) {
             Text(
-                text = (cameraStatus as? CameraStatus.Error)?.message ?: ocrErrorMessage.orEmpty(),
+                text = stringResource(R.string.camera_user_error),
                 color = Color.White,
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier
@@ -788,23 +789,27 @@ private fun CameraTopOverlay(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = when {
-                    targets.size == 1 && foundCount > 0 -> stringResource(R.string.target_found, targets.first().displayLabel)
+                    targets.size == 1 && foundCount > 0 -> stringResource(R.string.target_found, targetDisplayText(targets.first()))
                     targets.size == 1 -> stringResource(R.string.searching_for)
-                    else -> compactTargetStatusText(foundCount, targets.size)
+                    compactTargetStatusStringRes(foundCount, targets.size) == R.string.camera_searching_count ->
+                        stringResource(R.string.camera_searching_count, targets.size)
+                    compactTargetStatusStringRes(foundCount, targets.size) == R.string.camera_all_found ->
+                        stringResource(R.string.camera_all_found, targets.size, targets.size)
+                    else -> stringResource(R.string.camera_found_count, foundCount, targets.size)
                 },
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 modifier = Modifier.testTag("target_match_status"),
             )
             if (targets.size == 1 && foundCount == 0) Text(
-                text = targets.first().displayLabel,
+                text = targetDisplayText(targets.first()),
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.86f),
             )
             if (targets.size > 1) Row(Modifier.horizontalScroll(rememberScrollState())) {
                 targets.forEach { target ->
                     Text(
-                        text = "${if (targetStates[target.id] == FoundFeedbackState.FOUND) "✅" else "○"} ${target.displayLabel}",
+                        text = "${if (targetStates[target.id] == FoundFeedbackState.FOUND) "✅" else "○"} ${targetDisplayText(target)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.86f),
                         maxLines = 1,
@@ -1019,9 +1024,11 @@ private fun BenchmarkResultHistoryPanel(
     }
 }
 
-internal fun compactTargetStatusText(foundCount: Int, total: Int): String =
-    if (foundCount == 0) "正在寻找 $total 个目标"
-    else "✅ 已找到 $foundCount / $total"
+internal fun compactTargetStatusStringRes(foundCount: Int, total: Int): Int = when {
+    foundCount == 0 -> R.string.camera_searching_count
+    foundCount >= total -> R.string.camera_all_found
+    else -> R.string.camera_found_count
+}
 
 private data class CoordinateDebugInfo(
     val frameSequence: Long,

@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -25,7 +28,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -36,6 +42,7 @@ import com.example.parcelfinder.domain.pickup.PickupCodeRules
 import com.example.parcelfinder.domain.pickup.SearchTarget
 import com.example.parcelfinder.domain.pickup.SearchTargetList
 import com.example.parcelfinder.domain.pickup.TargetAddResult
+import com.example.parcelfinder.ui.targetDisplayText
 
 @Composable
 fun HomeScreen(
@@ -49,34 +56,43 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     var showValidation by remember { mutableStateOf(false) }
-    var listMessage by remember { mutableStateOf<String?>(null) }
+    var listMessage by remember { mutableStateOf<TargetAddResult?>(null) }
     val validation = PickupCodeRules.validate(pickupCode)
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun leaveInput() {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
 
     fun startSearch(action: () -> Boolean) {
         showValidation = true
         if (action()) {
-            focusManager.clearFocus()
+            leaveInput()
             listMessage = null
         } else if (targets.isEmpty() && pickupCode.isBlank()) {
-            listMessage = "请先添加取件码"
+            listMessage = TargetAddResult.EMPTY
         }
     }
 
     fun addTarget() {
         showValidation = true
-        listMessage = when (onAddTarget()) {
-            TargetAddResult.ADDED -> null
-            TargetAddResult.ENRICHED -> "已补充货架信息"
-            TargetAddResult.SHELF_CONFLICT -> "货架信息冲突，请核对原短信"
-            TargetAddResult.EMPTY -> "请输入取件码"
-            TargetAddResult.INVALID -> "只支持数字和普通连字符"
-            TargetAddResult.DUPLICATE -> "该取件码已添加"
-            TargetAddResult.LIMIT_REACHED -> "最多添加 ${SearchTargetList.MAX_TARGETS} 个目标"
-        }
+        listMessage = onAddTarget().takeUnless { it == TargetAddResult.ADDED }
     }
 
-    Scaffold(modifier = modifier) { contentPadding ->
+    Scaffold(
+        modifier = modifier,
+        bottomBar = {
+            HomeActionArea(
+                onStartSearching = { startSearch(onStartSearching) },
+                onStartPhotoSearching = {
+                    leaveInput()
+                    onStartPhotoSearching()
+                },
+            )
+        },
+    ) { contentPadding ->
         HomeContent(
             pickupCode = pickupCode,
             targets = targets,
@@ -89,10 +105,6 @@ fun HomeScreen(
             listMessage = listMessage,
             onAddTarget = ::addTarget,
             onRemoveTarget = onRemoveTarget,
-            onStartSearching = { startSearch(onStartSearching) },
-            onStartPhotoSearching = {
-                if (onStartPhotoSearching()) focusManager.clearFocus()
-            },
             contentPadding = contentPadding,
         )
     }
@@ -104,11 +116,9 @@ private fun HomeContent(
     targets: List<SearchTarget>,
     onPickupCodeChange: (String) -> Unit,
     error: PickupCodeError?,
-    listMessage: String?,
+    listMessage: TargetAddResult?,
     onAddTarget: () -> Unit,
     onRemoveTarget: (String) -> Unit,
-    onStartSearching: () -> Unit,
-    onStartPhotoSearching: () -> Unit,
     contentPadding: PaddingValues,
 ) {
     Column(
@@ -116,9 +126,9 @@ private fun HomeContent(
             .fillMaxSize()
             .padding(contentPadding)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 48.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Top,
     ) {
         Column(
             modifier = Modifier
@@ -165,32 +175,68 @@ private fun HomeContent(
                 ),
             )
             Button(onClick = onAddTarget, modifier = Modifier.fillMaxWidth().testTag("add_target")) {
-                Text("添加目标")
+                Text(stringResource(R.string.home_add))
             }
             if (targets.isNotEmpty()) {
-                Text("目标列表 (${targets.size}/${SearchTargetList.MAX_TARGETS})")
+                Text(stringResource(R.string.home_targets_count, targets.size, SearchTargetList.MAX_TARGETS))
                 targets.forEach { target ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(target.displayLabel, modifier = Modifier.weight(1f).testTag("target_${target.id}"))
-                        TextButton(onClick = { onRemoveTarget(target.id) }) { Text("删除") }
+                        Text(targetDisplayText(target), modifier = Modifier.weight(1f).testTag("target_${target.id}"))
+                        val deleteDescription = stringResource(R.string.home_delete_target_named, target.code)
+                        TextButton(
+                            onClick = { onRemoveTarget(target.id) },
+                            modifier = Modifier.semantics { contentDescription = deleteDescription },
+                        ) {
+                            Text(stringResource(R.string.home_delete_target))
+                        }
                     }
                 }
             }
             if (listMessage != null) {
-                Text(listMessage, color = MaterialTheme.colorScheme.error)
-            }
-            Button(
-                onClick = onStartSearching,
-                modifier = Modifier.fillMaxWidth().testTag("camera_search_button"),
-            ) {
-                Text(stringResource(R.string.start_searching))
-            }
-            Button(
-                onClick = onStartPhotoSearching,
-                modifier = Modifier.fillMaxWidth().testTag("photo_search_button"),
-            ) {
-                Text(stringResource(R.string.photo_search))
+                Text(
+                    text = when (listMessage) {
+                        TargetAddResult.EMPTY -> stringResource(R.string.home_add_first)
+                        TargetAddResult.INVALID -> stringResource(R.string.pickup_code_characters_error)
+                        TargetAddResult.DUPLICATE -> stringResource(R.string.home_duplicate)
+                        TargetAddResult.LIMIT_REACHED -> stringResource(R.string.home_target_limit, SearchTargetList.MAX_TARGETS)
+                        TargetAddResult.ENRICHED -> stringResource(R.string.home_shelf_enriched)
+                        TargetAddResult.SHELF_CONFLICT -> stringResource(R.string.home_shelf_conflict)
+                        else -> ""
+                    },
+                    color = if (listMessage == TargetAddResult.ENRICHED) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun HomeActionArea(
+    onStartSearching: () -> Unit,
+    onStartPhotoSearching: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Button(
+            onClick = onStartSearching,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).heightIn(min = 48.dp)
+                .testTag("camera_search_button"),
+        ) { Text(stringResource(R.string.start_searching)) }
+        Button(
+            onClick = onStartPhotoSearching,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).heightIn(min = 48.dp)
+                .testTag("photo_search_button"),
+        ) { Text(stringResource(R.string.photo_search)) }
     }
 }
