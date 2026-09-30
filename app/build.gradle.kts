@@ -26,6 +26,15 @@ android {
                 "proguard-rules.pro",
             )
         }
+        create("rc") {
+            // 仅改变安装身份；复用 Release 配置，不继承 Debug 签名或依赖。
+            initWith(getByName("release"))
+            applicationIdSuffix = ".rc"
+            versionNameSuffix = "-rc"
+            isDebuggable = false
+            signingConfig = null // 由用户在本地交互签名；缺少密钥时绝不回退到 Debug。
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {
@@ -47,6 +56,14 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+// initWith 不复制依赖 Configuration；显式保持 Release 专用依赖继承关系。
+configurations.named("rcImplementation") {
+    extendsFrom(configurations.getByName("releaseImplementation"))
+}
+configurations.named("rcRuntimeOnly") {
+    extendsFrom(configurations.getByName("releaseRuntimeOnly"))
 }
 
 dependencies {
